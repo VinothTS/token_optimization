@@ -1,0 +1,99 @@
+{
+  "name": "token-optimizer",
+  "displayName": "token_optimizer",
+  "description": "VS Code extension scaffold for deterministic-first Copilot token optimization.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguageModelTool:token_optimizer"
+  ],
+  "main": "./dist/src/extension.js",
+  "contributes": {
+    "languageModelTools": [
+      {
+        "name": "token_optimizer",
+        "displayName": "Token Optimizer",
+        "canBeReferencedInPrompt": true,
+        "toolReferenceName": "tokenOptimizer",
+        "userDescription": "Optimizes Copilot task context with deterministic-first analysis.",
+        "modelDescription": "Use this tool to analyze a repository task before broad file reads or extra tool use. It runs the existing Token Optimizer pipeline, prefers deterministic handling when possible, and otherwise returns only reduced context, relevant file ranges, the recommended model tier, required MCP/tool capabilities, and optimization metadata. Use it for code search, debugging, context selection, and model/tool planning. Do not use it to edit files or to retrieve full repository contents.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "task": {
+              "type": "string",
+              "description": "Development task to optimize."
+            }
+          },
+          "required": [
+            "task"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command": "tokenOptimizer.analyzeCurrentTask",
+        "title": "Token Optimizer: Analyze Current Task"
+      },
+      {
+        "command": "tokenOptimizer.showDecision",
+        "title": "Token Optimizer: Show Decision"
+      },
+      {
+        "command": "tokenOptimizer.showContextAnalysis",
+        "title": "Token Optimizer: Show Context Analysis"
+      },
+      {
+        "command": "tokenOptimizer.showScriptRegistry",
+        "title": "Token Optimizer: Show Script Registry"
+      },
+      {
+        "command": "tokenOptimizer.analyzeInstructions",
+        "title": "Token Optimizer: Analyze Instructions"
+      },
+      {
+        "command": "tokenOptimizer.showLessonsLearned",
+        "title": "Token Optimizer: Show Lessons Learned"
+      },
+      {
+        "command": "tokenOptimizer.resetTaskContext",
+        "title": "Token Optimizer: Reset Task Context"
+      },
+      {
+        "command": "tokenOptimizer.showOptimizationStatus",
+        "title": "Token Optimizer: Show Optimization Status"
+      },
+      {
+        "command": "tokenOptimizer.setup",
+        "title": "Token Optimizer: Setup"
+      },
+      {
+        "command": "tokenOptimizer.validateSetup",
+        "title": "Token Optimizer: Validate Setup"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "test:all": "npm run build && node --test dist/tests/*.test.js",
+    "package:vsix": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.6.2",
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.95.0",
+    "typescript": "^5.7.2"
+  }
+}

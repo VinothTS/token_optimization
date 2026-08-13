@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "description": "Shareable repository defaults for deterministic-first token optimization.",
+  "config": {
+    "optimizer": {
+      "mode": "recommendation",
+      "enforceSupportedCapabilitiesOnly": true
+    },
+    "mcpOptimization": {
+      "maximumRecommendedMCPs": 2
+    },
+    "analytics": {
+      "sourceContentStorage": false
+    }
+  }
+}

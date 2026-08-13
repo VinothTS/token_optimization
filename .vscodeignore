@@ -1,0 +1,11 @@
+src/**
+tests/**
+coverage/**
+.github/**
+docs/**
+tsconfig.json
+**/*.ts
+dist/**
+!dist/src/**
+!.token-optimizer/policy.json
+.gitignore
