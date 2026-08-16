@@ -150,7 +150,7 @@ const TYPE_RULES: readonly TypeRule[] = [
     likelyTools: ["docs", "diagrams"],
     likelyMCPs: [],
     technicalTask: true,
-    requiresRepositoryContext: false,
+    requiresRepositoryContext: true,
     baseComplexity: "ADVANCED"
   },
   {

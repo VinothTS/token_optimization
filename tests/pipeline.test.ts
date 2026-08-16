@@ -332,6 +332,27 @@ test("analytics receives metadata", async () => {
 
   const raw = await fs.readFile(analyticsPath, "utf8");
   assert.equal(raw.includes("sourcePath"), false);
+  assert.equal(raw.includes("Write documentation for this API"), false);
+  assert.equal(raw.includes(`"runMetric"`), true);
+});
+
+test("pipeline records deterministic run without fabricated context metrics", async () => {
+  const workspace = await createWorkspace();
+  const analyticsPath = path.join(workspace, ".analytics.json");
+  const pipeline = createPipeline(workspace, {}, analyticsPath);
+
+  await pipeline.analyze({
+    taskText: "Find all references to customer_id",
+    workspaceRoot: workspace
+  });
+
+  const payload = JSON.parse(await fs.readFile(analyticsPath, "utf8")) as {
+    events: Array<{ runMetric?: { avoidedLlmInvocation?: { value: boolean | null }; contextBeforeEstimatedTokens?: { value: number | null } } }>;
+  };
+  const runMetric = payload.events[0]?.runMetric;
+
+  assert.equal(runMetric?.avoidedLlmInvocation?.value, true);
+  assert.equal(runMetric?.contextBeforeEstimatedTokens?.value, null);
 });
 
 test("lessons learned can consume recorded metadata", async () => {
@@ -563,6 +584,7 @@ function createPipeline(
     new CavemanAdapter(config.integrations.caveman),
     new TokenSaverAdapter(config.integrations.tokenSaver)
   ] as const;
+  const mcpRegistry = createDefaultMCPRegistry();
 
   return new DeterministicOptimizationPipeline({
     config,
@@ -575,13 +597,14 @@ function createPipeline(
     contextOptimizer,
     terminalOptimizer,
     mcpSelector: new DeterministicMCPSelector(
-      createDefaultMCPRegistry(),
+      mcpRegistry,
       new DeterministicMCPRequirementDetector(),
       config.mcpOptimization
     ),
     modelRouter: new DeterministicModelRouter(),
     platformRouter: new DeterministicPlatformRouter(config.m365Routing),
     analyticsService,
+    mcpRegistry,
     lessonsEngine,
     instructionAnalyzer: createInstructionAnalyzer(config),
     snipAdapter,

@@ -49,6 +49,15 @@ test("configuration merge preserves defaults for untouched sections", () => {
   assert.equal(merged.optimizer.enabled, base.optimizer.enabled);
 });
 
+test("default analytics are enabled with metadata-only local persistence", () => {
+  const config = createDefaultConfig();
+
+  assert.equal(config.analytics.enabled, true);
+  assert.equal(config.analytics.collectLocalMetrics, true);
+  assert.equal(config.analytics.localStorageEnabled, true);
+  assert.equal(config.analytics.sourceContentStorage, false);
+});
+
 test("configuration validation rejects invalid values", () => {
   const reader: ConfigurationReader = {
     get<T>(section: string): T | undefined {

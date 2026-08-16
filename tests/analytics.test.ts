@@ -6,7 +6,10 @@ import test from "node:test";
 
 import { createDefaultConfig } from "../src/config";
 import {
+  aggregateRunMetrics,
   createAnalyticsService,
+  createLeadershipSummary,
+  createRunMetric,
   type OptimizationEvent
 } from "../src/analytics";
 
@@ -35,11 +38,7 @@ function event(overrides: Partial<OptimizationEvent> = {}): OptimizationEvent {
 
 test("optimization event recorded", async () => {
   const storagePath = await tempFile("analytics.json");
-  const config = {
-    ...baseConfig,
-    analytics: { ...baseConfig.analytics, enabled: true }
-  };
-  const service = createAnalyticsService(config, storagePath);
+  const service = analyticsService(storagePath);
 
   await service.record(event());
   const events = await service.listEvents();
@@ -49,11 +48,7 @@ test("optimization event recorded", async () => {
 
 test("estimated vs measured metric preserved", async () => {
   const storagePath = await tempFile("analytics.json");
-  const config = {
-    ...baseConfig,
-    analytics: { ...baseConfig.analytics, enabled: true }
-  };
-  const service = createAnalyticsService(config, storagePath);
+  const service = analyticsService(storagePath);
 
   await service.record(
     event({
@@ -65,13 +60,88 @@ test("estimated vs measured metric preserved", async () => {
   assert.equal(metrics.estimatedTokensAvoided.quality, "MEASURED");
 });
 
+test("AI-required run recording", async () => {
+  const storagePath = await tempFile("analytics.json");
+  const service = analyticsService(storagePath);
+
+  await service.record(
+    event({
+      deterministicCandidate: false,
+      executionPath: "STANDARD_MODEL",
+      recommendedModelTier: "STANDARD",
+      runMetric: createRunMetric({
+        workspaceRoot: "/workspace",
+        taskType: "DEBUGGING",
+        deterministicCandidate: false,
+        llmRequired: true,
+        executionPath: "STANDARD_MODEL",
+        modelTier: "STANDARD",
+        platformRecommendation: "GITHUB_COPILOT",
+        contextBeforeEstimatedTokens: 200,
+        contextAfterEstimatedTokens: 80,
+        estimatedTokensAvoided: 120,
+        candidateFiles: 4,
+        filesInspected: 4,
+        filesSelected: 2,
+        filesSkipped: 2,
+        optimizationApplied: true,
+        optimizationStrategy: "CONTEXT_OPTIMIZATION",
+        contextItemsBefore: 4,
+        contextItemsAfter: 2,
+        recommendedMcpCount: 1,
+        selectedMcpCount: 1,
+        totalOptimizationLatencyMs: 120,
+        classificationLatencyMs: 5,
+        repositoryDiscoveryLatencyMs: 30,
+        contextOptimizationLatencyMs: 60,
+        routingLatencyMs: 10
+      })
+    })
+  );
+
+  const [run] = await service.getRunMetrics();
+  assert.equal(run?.llmRequired.value, true);
+  assert.equal(run?.avoidedLlmInvocation.value, false);
+  assert.equal(run?.estimatedReductionPercent.quality, "DERIVED");
+});
+
+test("deterministic run recording keeps context metrics unavailable", async () => {
+  const storagePath = await tempFile("analytics.json");
+  const service = analyticsService(storagePath);
+
+  await service.record(
+    event({
+      runMetric: createRunMetric({
+        workspaceRoot: "/workspace",
+        taskType: "CODE_SEARCH",
+        deterministicCandidate: true,
+        llmRequired: false,
+        executionPath: "DETERMINISTIC",
+        modelTier: "NONE",
+        platformRecommendation: "NONE",
+        capability: "REPOSITORY_SEARCH",
+        optimizationApplied: true,
+        optimizationStrategy: "DETERMINISTIC_EXECUTION",
+        candidateFiles: 0,
+        filesInspected: 0,
+        filesSelected: 0,
+        filesSkipped: 0,
+        recommendedMcpCount: 0,
+        totalOptimizationLatencyMs: 15
+      })
+    })
+  );
+
+  const [run] = await service.getRunMetrics();
+  assert.equal(run?.deterministicExecution.value, true);
+  assert.equal(run?.avoidedLlmInvocation.value, true);
+  assert.equal(run?.contextBeforeEstimatedTokens.value, null);
+  assert.equal(run?.contextBeforeEstimatedTokens.quality, "UNAVAILABLE");
+});
+
 test("source code not stored", async () => {
   const storagePath = await tempFile("analytics.json");
-  const config = {
-    ...baseConfig,
-    analytics: { ...baseConfig.analytics, enabled: true }
-  };
-  const service = createAnalyticsService(config, storagePath);
+  const service = analyticsService(storagePath);
 
   await service.record(event());
   const raw = await fs.readFile(storagePath, "utf8");
@@ -81,11 +151,7 @@ test("source code not stored", async () => {
 
 test("prompt text not stored", async () => {
   const storagePath = await tempFile("analytics.json");
-  const config = {
-    ...baseConfig,
-    analytics: { ...baseConfig.analytics, enabled: true }
-  };
-  const service = createAnalyticsService(config, storagePath);
+  const service = analyticsService(storagePath);
 
   await service.record(event());
   const raw = await fs.readFile(storagePath, "utf8");
@@ -95,16 +161,42 @@ test("prompt text not stored", async () => {
 
 test("terminal contents not stored", async () => {
   const storagePath = await tempFile("analytics.json");
-  const config = {
-    ...baseConfig,
-    analytics: { ...baseConfig.analytics, enabled: true }
-  };
-  const service = createAnalyticsService(config, storagePath);
+  const service = analyticsService(storagePath);
 
   await service.record(event());
   const raw = await fs.readFile(storagePath, "utf8");
 
   assert.equal(raw.includes("stack trace"), false);
+});
+
+test("privacy-safe serialization hashes workspace identity", async () => {
+  const storagePath = await tempFile("analytics.json");
+  const service = analyticsService(storagePath);
+
+  await service.record(
+    event({
+      runMetric: createRunMetric({
+        workspaceRoot: "/Users/vinoth/Desktop/token_optimization",
+        taskType: "CODE_SEARCH",
+        deterministicCandidate: true,
+        llmRequired: false,
+        executionPath: "DETERMINISTIC",
+        modelTier: "NONE",
+        platformRecommendation: "NONE",
+        optimizationApplied: true,
+        optimizationStrategy: "DETERMINISTIC_EXECUTION",
+        candidateFiles: 0,
+        filesInspected: 0,
+        filesSelected: 0,
+        filesSkipped: 0,
+        recommendedMcpCount: 0,
+        totalOptimizationLatencyMs: 10
+      })
+    })
+  );
+
+  const raw = await fs.readFile(storagePath, "utf8");
+  assert.equal(raw.includes("/Users/vinoth"), false);
 });
 
 test("storage bounded", async () => {
@@ -131,23 +223,36 @@ test("storage bounded", async () => {
 test("corrupted persisted data handled safely", async () => {
   const storagePath = await tempFile("analytics.json");
   await fs.writeFile(storagePath, "{not-json", "utf8");
-  const config = {
-    ...baseConfig,
-    analytics: { ...baseConfig.analytics, enabled: true }
-  };
-  const service = createAnalyticsService(config, storagePath);
+  const service = analyticsService(storagePath);
 
   const events = await service.listEvents();
   assert.deepEqual(events, []);
 });
 
+test("malformed historical metric ignored safely", async () => {
+  const storagePath = await tempFile("analytics.json");
+  await fs.writeFile(
+    storagePath,
+    JSON.stringify({
+      events: [
+        event(),
+        { invalid: true }
+      ]
+    }),
+    "utf8"
+  );
+  const service = analyticsService(storagePath);
+
+  const events = await service.listEvents();
+  const runs = await service.getRunMetrics();
+
+  assert.equal(events.length, 1);
+  assert.equal(runs.length, 1);
+});
+
 test("history clear works", async () => {
   const storagePath = await tempFile("analytics.json");
-  const config = {
-    ...baseConfig,
-    analytics: { ...baseConfig.analytics, enabled: true }
-  };
-  const service = createAnalyticsService(config, storagePath);
+  const service = analyticsService(storagePath);
 
   await service.record(event());
   await service.clearHistory();
@@ -158,12 +263,163 @@ test("history clear works", async () => {
 
 test("analytics disabled means no persistence", async () => {
   const storagePath = await tempFile("analytics.json");
-  const service = createAnalyticsService(baseConfig, storagePath);
+  const service = createAnalyticsService({
+    ...baseConfig,
+    analytics: {
+      ...baseConfig.analytics,
+      enabled: false
+    }
+  }, storagePath);
 
   await service.record(event());
 
   await assert.rejects(() => fs.readFile(storagePath, "utf8"));
 });
+
+test("explicit analytics disable is respected", () => {
+  const service = createAnalyticsService({
+    ...baseConfig,
+    analytics: {
+      ...baseConfig.analytics,
+      enabled: false
+    }
+  }, "/tmp/unused-analytics.json");
+
+  assert.equal(service.getStatus().enabled, false);
+  assert.equal(service.getStatus().reason, "ANALYTICS_DISABLED");
+});
+
+test("zero denominator aggregation stays unavailable", () => {
+  const aggregation = aggregateRunMetrics([]);
+  assert.equal(aggregation.averageEstimatedReductionPercent, null);
+  assert.equal(aggregation.avoidedLlmInvocationPercent, null);
+  assert.equal(aggregation.metricsCoveragePercent, null);
+});
+
+test("median and p95 aggregation computed", () => {
+  const aggregation = aggregateRunMetrics([
+    runMetric({ totalOptimizationLatencyMs: 10 }),
+    runMetric({ totalOptimizationLatencyMs: 20 }),
+    runMetric({ totalOptimizationLatencyMs: 30 }),
+    runMetric({ totalOptimizationLatencyMs: 40 }),
+    runMetric({ totalOptimizationLatencyMs: 100 })
+  ]);
+
+  assert.equal(aggregation.medianOptimizerLatencyMs, 30);
+  assert.equal(aggregation.p95OptimizerLatencyMs, 100);
+});
+
+test("model-tier and execution-path aggregation computed", () => {
+  const aggregation = aggregateRunMetrics([
+    runMetric({ modelTier: "NONE", executionPath: "DETERMINISTIC", llmRequired: false }),
+    runMetric({ modelTier: "LIGHTWEIGHT", executionPath: "LIGHTWEIGHT_MODEL", llmRequired: true }),
+    runMetric({ modelTier: "ADVANCED", executionPath: "ADVANCED_MODEL", llmRequired: true })
+  ]);
+
+  assert.equal(aggregation.modelRoutingCounts.NONE, 1);
+  assert.equal(aggregation.modelRoutingCounts.LIGHTWEIGHT, 1);
+  assert.equal(aggregation.executionPathCounts.ADVANCED_MODEL, 1);
+});
+
+test("LLM avoidance and MCP aggregation computed", () => {
+  const aggregation = aggregateRunMetrics([
+    runMetric({
+      llmRequired: false,
+      executionPath: "DETERMINISTIC",
+      modelTier: "NONE",
+      availableMcpCount: 4,
+      recommendedMcpCount: 1,
+      selectedMcpCount: 1
+    }),
+    runMetric({
+      llmRequired: true,
+      executionPath: "STANDARD_MODEL",
+      modelTier: "STANDARD",
+      availableMcpCount: 4,
+      recommendedMcpCount: 2,
+      selectedMcpCount: 2
+    })
+  ]);
+
+  assert.equal(aggregation.avoidedLlmInvocationCount, 1);
+  assert.equal(aggregation.averageAvailableMcpCount, 4);
+  assert.equal(aggregation.averageRecommendedMcpCount, 1.5);
+  assert.equal(aggregation.estimatedMcpReductionPercent, 62.5);
+});
+
+test("aggregate export is metadata-only by default", async () => {
+  const storagePath = await tempFile("analytics.json");
+  const service = analyticsService(storagePath);
+  await service.record(
+    event({
+      runMetric: runMetric({
+        contextBeforeEstimatedTokens: 200,
+        contextAfterEstimatedTokens: 50,
+        estimatedTokensAvoided: 150
+      })
+    })
+  );
+
+  const payload = await service.exportMetrics();
+  const raw = JSON.stringify(payload);
+
+  assert.equal(payload.schemaVersion, 1);
+  assert.equal("runs" in payload, false);
+  assert.equal(raw.includes("please refactor"), false);
+});
+
+test("leadership summary quality labels preserved", () => {
+  const summary = createLeadershipSummary(
+    aggregateRunMetrics([
+      runMetric({
+        contextBeforeEstimatedTokens: 200,
+        contextAfterEstimatedTokens: 100,
+        estimatedTokensAvoided: 100
+      })
+    ])
+  );
+
+  assert.equal(summary.estimatedContextReductionPercent.quality, "DERIVED");
+  assert.equal(summary.estimatedTokensAvoided.quality, "ESTIMATED");
+  assert.equal(summary.averageOptimizerLatencyMs.quality, "AUTHORITATIVE");
+});
+
+function analyticsService(storagePath: string) {
+  const config = {
+    ...baseConfig,
+    analytics: { ...baseConfig.analytics, enabled: true }
+  };
+  return createAnalyticsService(config, storagePath);
+}
+
+function runMetric(
+  overrides: Partial<Parameters<typeof createRunMetric>[0]> = {}
+) {
+  return createRunMetric({
+    workspaceRoot: "/workspace",
+    taskType: "DEBUGGING",
+    deterministicCandidate: false,
+    llmRequired: true,
+    executionPath: "STANDARD_MODEL",
+    modelTier: "STANDARD",
+    platformRecommendation: "GITHUB_COPILOT",
+    contextBeforeEstimatedTokens: 100,
+    contextAfterEstimatedTokens: 40,
+    estimatedTokensAvoided: 60,
+    candidateFiles: 3,
+    filesInspected: 3,
+    filesSelected: 2,
+    filesSkipped: 1,
+    optimizationApplied: true,
+    optimizationStrategy: "CONTEXT_OPTIMIZATION",
+    contextItemsBefore: 3,
+    contextItemsAfter: 2,
+    recommendedMcpCount: 1,
+    selectedMcpCount: 1,
+    totalOptimizationLatencyMs: 10,
+    ...overrides
+  });
+}
 
 async function tempFile(name: string): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "token-optimizer-analytics-"));

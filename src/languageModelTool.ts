@@ -25,6 +25,11 @@ export interface TokenOptimizerToolInput {
   };
 }
 
+export interface TokenOptimizerToolHooks {
+  readonly onInvocationStarted?: () => void;
+  readonly onInvocationSucceeded?: (result: OptimizationResult) => void | Promise<void>;
+}
+
 interface ToolRuntime {
   readonly workspace: {
     readonly workspaceFolders:
@@ -32,6 +37,7 @@ interface ToolRuntime {
       | undefined;
     asRelativePath(path: string, includeWorkspaceFolder?: boolean): string;
   };
+  readonly window?: Pick<typeof vscode.window, "activeTextEditor">;
   readonly lm: Pick<typeof vscode.lm, "registerTool">;
   readonly LanguageModelTextPart: new (value: string) => vscode.LanguageModelTextPart;
   readonly LanguageModelToolResult: new (
@@ -42,19 +48,21 @@ interface ToolRuntime {
 export function registerTokenOptimizerTool(
   context: vscode.ExtensionContext,
   pipeline: OptimizationPipeline,
-  runtime: ToolRuntime
+  runtime: ToolRuntime,
+  hooks?: TokenOptimizerToolHooks
 ): void {
   context.subscriptions.push(
     runtime.lm.registerTool(
       TOKEN_OPTIMIZER_TOOL_NAME,
-      createTokenOptimizerTool(pipeline, runtime)
+      createTokenOptimizerTool(pipeline, runtime, hooks)
     )
   );
 }
 
 export function createTokenOptimizerTool(
   pipeline: OptimizationPipeline,
-  runtime: ToolRuntime
+  runtime: ToolRuntime,
+  hooks?: TokenOptimizerToolHooks
 ): vscode.LanguageModelTool<TokenOptimizerToolInput> {
   return {
     prepareInvocation(
@@ -77,7 +85,8 @@ export function createTokenOptimizerTool(
     async invoke(
       options: vscode.LanguageModelToolInvocationOptions<TokenOptimizerToolInput>
     ): Promise<vscode.LanguageModelToolResult> {
-      const workspaceRoot = runtime.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      hooks?.onInvocationStarted?.();
+      const workspaceRoot = resolveActiveWorkspaceRoot(runtime, options.input.relevantPath);
       if (!workspaceRoot) {
         return createToolResult(runtime, {
           llmRequired: false,
@@ -125,6 +134,7 @@ export function createTokenOptimizerTool(
             }
           : {})
       });
+      await hooks?.onInvocationSucceeded?.(result);
 
       return createToolResult(
         runtime,
@@ -132,6 +142,59 @@ export function createTokenOptimizerTool(
       );
     }
   };
+}
+
+function resolveActiveWorkspaceRoot(
+  runtime: ToolRuntime,
+  relevantPath?: string
+): string | undefined {
+  const folders = runtime.workspace.workspaceFolders ?? [];
+  if (folders.length === 0) {
+    return undefined;
+  }
+
+  const editorPath = runtime.window?.activeTextEditor?.document.uri.fsPath;
+  const editorWorkspace = editorPath
+    ? findWorkspaceRootForPath(
+        folders.map((folder) => folder.uri.fsPath),
+        editorPath
+      )
+    : undefined;
+  if (editorWorkspace) {
+    return editorWorkspace;
+  }
+
+  if (relevantPath && path.isAbsolute(relevantPath)) {
+    const requestedWorkspace = findWorkspaceRootForPath(
+      folders.map((folder) => folder.uri.fsPath),
+      relevantPath
+    );
+    if (requestedWorkspace) {
+      return requestedWorkspace;
+    }
+  }
+
+  return folders[0]?.uri.fsPath;
+}
+
+function findWorkspaceRootForPath(
+  workspaceRoots: readonly string[],
+  targetPath: string
+): string | undefined {
+  const resolvedTarget = resolveIfExists(targetPath);
+  let bestMatch: string | undefined;
+
+  for (const workspaceRoot of workspaceRoots) {
+    const resolvedRoot = resolveIfExists(workspaceRoot);
+    const relative = normalizeSeparators(path.relative(resolvedRoot, resolvedTarget));
+    if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
+      if (!bestMatch || resolvedRoot.length > resolveIfExists(bestMatch).length) {
+        bestMatch = workspaceRoot;
+      }
+    }
+  }
+
+  return bestMatch;
 }
 
 function buildToolResponse(

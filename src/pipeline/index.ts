@@ -3,10 +3,23 @@ import * as path from "node:path";
 
 import type {
   AnalyticsService,
+  AnalyticsRecordResult,
+  BenchmarkExport,
+  BenchmarkExportOptions,
+  BenchmarkExperiment,
+  BenchmarkExperimentCreateInput,
+  BenchmarkImportResult,
+  BenchmarkQualityImportResult,
+  BenchmarkReportOptions,
+  BenchmarkReport,
   ExecutionPath,
+  MetricsExport,
+  MetricsReport,
   MetricQuality,
-  MetricValue
+  MetricValue,
+  RunMetric
 } from "../analytics";
+import { createAnalyticsService, createRunMetric } from "../analytics";
 import type { ClassifiedTask, TaskClassifier } from "../classifier";
 import { DeterministicTaskClassifier } from "../classifier";
 import type { TokenOptimizerConfig } from "../config";
@@ -53,6 +66,7 @@ import type {
 } from "../lessons";
 import { createLessonsLearnedEngine } from "../lessons";
 import type {
+  MCPRegistry,
   McpSelector,
   MCPSelectionResult
 } from "../mcp";
@@ -105,7 +119,6 @@ import {
   RTKAdapter,
   TokenSaverAdapter
 } from "../terminal";
-import { createAnalyticsService } from "../analytics";
 
 export type SetupStatus =
   | "READY"
@@ -199,6 +212,8 @@ export interface OptimizationResult {
   readonly lessonsLearned: LessonsLearnedReport;
   readonly warnings: readonly string[];
   readonly errors: readonly string[];
+  readonly runMetric?: RunMetric;
+  readonly analyticsRecord?: AnalyticsRecordResult;
 }
 
 export interface OptimizationPipeline {
@@ -210,6 +225,16 @@ export interface OptimizationPipeline {
   ): Promise<ValidationReport>;
   analyzeInstructions(workspaceRoot: string): Promise<InstructionReport>;
   getLessonsLearned(): Promise<LessonsLearnedReport>;
+  getMetricsReport(): Promise<MetricsReport>;
+  exportMetrics(options?: { readonly includeRuns?: boolean }): Promise<MetricsExport>;
+  importBenchmarkRuns(payload: unknown): Promise<BenchmarkImportResult>;
+  recordBenchmarkQuality(payload: unknown): Promise<BenchmarkQualityImportResult>;
+  createBenchmarkExperiment(
+    input: BenchmarkExperimentCreateInput
+  ): Promise<BenchmarkExperiment>;
+  listBenchmarkExperiments(): Promise<readonly BenchmarkExperiment[]>;
+  getBenchmarkReport(options?: BenchmarkReportOptions): Promise<BenchmarkReport>;
+  exportBenchmark(options?: BenchmarkExportOptions): Promise<BenchmarkExport>;
   listScriptRegistry(): readonly string[];
   resetTaskContext(): void;
   getConfig(): TokenOptimizerConfig;
@@ -229,6 +254,7 @@ export interface OptimizationPipelineDependencies {
   readonly modelRouter: ModelRouter;
   readonly platformRouter: PlatformRouter;
   readonly analyticsService: AnalyticsService;
+  readonly mcpRegistry?: MCPRegistry;
   readonly lessonsEngine: LessonsLearnedEngine;
   readonly instructionAnalyzer: InstructionAnalyzer & SkillAnalyzer;
   readonly snipAdapter?: SnipAdapter;
@@ -242,8 +268,15 @@ export class DeterministicOptimizationPipeline
 
   async analyze(request: OptimizationRequest): Promise<OptimizationResult> {
     const start = Date.now();
+    const timings: {
+      classificationLatencyMs?: number;
+      repositoryDiscoveryLatencyMs?: number;
+      contextOptimizationLatencyMs?: number;
+      routingLatencyMs?: number;
+    } = {};
     const warnings: string[] = [];
     const errors: string[] = [];
+    const classificationStart = Date.now();
     const task = this.dependencies.classifier.classify(request.taskText);
     const taskContextInput = {
       task,
@@ -261,6 +294,7 @@ export class DeterministicOptimizationPipeline
       taskContext
     );
     const decision = this.dependencies.decisionEngine.decide(task);
+    timings.classificationLatencyMs = Date.now() - classificationStart;
     const providerStatuses: ExternalToolStatus[] = [];
 
     const deterministicAttempt = await this.tryDeterministicExecution(
@@ -296,8 +330,20 @@ export class DeterministicOptimizationPipeline
         contextBefore: unavailableMetric(),
         contextAfter: unavailableMetric(),
         tokensAvoided: unavailableMetric(),
+        contextSelectionStats: {
+          candidateFiles: 0,
+          filesInspected: 0
+        },
+        timings,
         warnings,
-        errors
+        errors,
+        ...(this.dependencies.mcpRegistry
+          ? {
+              availableMcpCount: this.dependencies.mcpRegistry
+                .list()
+                .filter((mcp) => mcp.enabled).length
+            }
+          : {})
       }, start);
 
       return result;
@@ -311,11 +357,18 @@ export class DeterministicOptimizationPipeline
 
     let contextSummary: ContextOptimizationSummary | undefined;
     let terminalSummary: TerminalOptimizationSummary | undefined;
+    let contextSelectionStats = {
+      candidateFiles: 0,
+      filesInspected: 0
+    };
+    const repositoryDiscoveryStart = Date.now();
     const resolvedContextPaths = await resolveRelevantContextPaths(
       request,
       task,
       this.dependencies.config
     );
+    timings.repositoryDiscoveryLatencyMs = Date.now() - repositoryDiscoveryStart;
+    contextSelectionStats = summarizeResolvedContextPaths(resolvedContextPaths);
     const requestWithResolvedContext = createRequestWithResolvedContext(
       request,
       resolvedContextPaths
@@ -330,10 +383,14 @@ export class DeterministicOptimizationPipeline
           task,
           this.dependencies.config
         );
+        const contextOptimizationStart = Date.now();
         const contextResult = await this.dependencies.contextOptimizer.optimize(
           createContextRequest(requestWithResolvedContext, task)
         );
         contextSummary = summarizeContextResult(contextResult);
+        timings.contextOptimizationLatencyMs =
+          (timings.contextOptimizationLatencyMs ?? 0) +
+          (Date.now() - contextOptimizationStart);
         providerStatuses.push(
           ...(hasProviderStatuses(contextResult) ? contextResult.providerStatuses : [])
         );
@@ -344,6 +401,7 @@ export class DeterministicOptimizationPipeline
 
     if (hasTerminalRequest(request)) {
       try {
+        const terminalOptimizationStart = Date.now();
         const terminalResult = await this.dependencies.terminalOptimizer.optimize(
           createTerminalRequest(request)
         );
@@ -354,6 +412,9 @@ export class DeterministicOptimizationPipeline
           fallbackUsed: terminalResult.fallbackUsed,
           providerStatuses: terminalResult.providerStatuses
         };
+        timings.contextOptimizationLatencyMs =
+          (timings.contextOptimizationLatencyMs ?? 0) +
+          (Date.now() - terminalOptimizationStart);
         providerStatuses.push(...terminalResult.providerStatuses);
       } catch (error: unknown) {
         warnings.push(getErrorMessage(error, "Terminal optimization fell back."));
@@ -361,6 +422,7 @@ export class DeterministicOptimizationPipeline
     }
 
     let mcpSelection: MCPSelectionResult | undefined;
+    const routingStart = Date.now();
     try {
       mcpSelection = this.dependencies.mcpSelector.select(
         task,
@@ -383,6 +445,7 @@ export class DeterministicOptimizationPipeline
       task,
       decision
     );
+    timings.routingLatencyMs = Date.now() - routingStart;
 
     const finalizedInput = {
       request: requestWithResolvedContext,
@@ -411,8 +474,18 @@ export class DeterministicOptimizationPipeline
         contextSummary,
         terminalSummary
       ),
+      contextSelectionStats,
+      timings,
       warnings,
       errors,
+      ...(mcpSelection ? { mcpSelection } : {}),
+      ...(this.dependencies.mcpRegistry
+        ? {
+            availableMcpCount: this.dependencies.mcpRegistry
+              .list()
+              .filter((mcp) => mcp.enabled).length
+          }
+        : {}),
       ...(contextSummary ? { contextSummary } : {}),
       ...(terminalSummary ? { terminalSummary } : {})
     } as const;
@@ -519,6 +592,42 @@ export class DeterministicOptimizationPipeline
 
   getLessonsLearned(): Promise<LessonsLearnedReport> {
     return this.dependencies.lessonsEngine.analyze();
+  }
+
+  getMetricsReport(): Promise<MetricsReport> {
+    return this.dependencies.analyticsService.getMetricsReport();
+  }
+
+  exportMetrics(
+    options: { readonly includeRuns?: boolean } = {}
+  ): Promise<MetricsExport> {
+    return this.dependencies.analyticsService.exportMetrics(options);
+  }
+
+  importBenchmarkRuns(payload: unknown): Promise<BenchmarkImportResult> {
+    return this.dependencies.analyticsService.importBenchmarkRuns(payload);
+  }
+
+  recordBenchmarkQuality(payload: unknown): Promise<BenchmarkQualityImportResult> {
+    return this.dependencies.analyticsService.recordBenchmarkQuality(payload);
+  }
+
+  createBenchmarkExperiment(
+    input: BenchmarkExperimentCreateInput
+  ): Promise<BenchmarkExperiment> {
+    return this.dependencies.analyticsService.createBenchmarkExperiment(input);
+  }
+
+  listBenchmarkExperiments(): Promise<readonly BenchmarkExperiment[]> {
+    return this.dependencies.analyticsService.listBenchmarkExperiments();
+  }
+
+  getBenchmarkReport(options?: BenchmarkReportOptions): Promise<BenchmarkReport> {
+    return this.dependencies.analyticsService.getBenchmarkReport(options);
+  }
+
+  exportBenchmark(options: BenchmarkExportOptions = {}): Promise<BenchmarkExport> {
+    return this.dependencies.analyticsService.exportBenchmark(options);
   }
 
   listScriptRegistry(): readonly string[] {
@@ -647,6 +756,18 @@ export class DeterministicOptimizationPipeline
       readonly terminalSummary?: TerminalOptimizationSummary;
       readonly providerStatuses: readonly ExternalToolStatus[];
       readonly mcpRecommendations: readonly string[];
+      readonly mcpSelection?: MCPSelectionResult;
+      readonly availableMcpCount?: number;
+      readonly contextSelectionStats: {
+        readonly candidateFiles: number;
+        readonly filesInspected: number;
+      };
+      readonly timings: {
+        readonly classificationLatencyMs?: number;
+        readonly repositoryDiscoveryLatencyMs?: number;
+        readonly contextOptimizationLatencyMs?: number;
+        readonly routingLatencyMs?: number;
+      };
       readonly modelRouting: ModelRoutingDecision;
       readonly platformRecommendation: PlatformRecommendation;
       readonly contextBefore: MetricValue;
@@ -660,9 +781,81 @@ export class DeterministicOptimizationPipeline
     const providersUsed = input.providerStatuses
       .filter((status) => status.state === "USED")
       .map((status) => status.provider);
+    const selectedFileCount = input.contextSummary
+      ? countUniqueSelectedFiles(input.contextSummary)
+      : 0;
+    const skippedFileCount = Math.max(
+      0,
+      input.contextSelectionStats.filesInspected - selectedFileCount
+    ) + (input.contextSummary?.excludedSources.length ?? 0);
+    const providerUsed = providersUsed[0];
 
+    const runMetric = createRunMetric({
+      workspaceRoot: input.request.workspaceRoot,
+      taskType: input.task.taskType,
+      deterministicCandidate: input.decision.deterministicCandidate,
+      llmRequired: input.decision.requiresLLM,
+      executionPath: input.executionPath,
+      modelTier: input.modelRouting.recommendedTier,
+      platformRecommendation: input.platformRecommendation.recommendedPlatform,
+      candidateFiles: input.contextSelectionStats.candidateFiles,
+      filesInspected: input.contextSelectionStats.filesInspected,
+      filesSelected: selectedFileCount,
+      filesSkipped: skippedFileCount,
+      optimizationApplied:
+        input.executionPath === "DETERMINISTIC" ||
+        input.contextSummary !== undefined ||
+        input.terminalSummary !== undefined,
+      optimizationStrategy: determineOptimizationStrategy(
+        input.executionPath,
+        input.contextSummary,
+        input.terminalSummary,
+        providerUsed
+      ),
+      contextItemsBefore: input.contextSelectionStats.candidateFiles,
+      recommendedMcpCount: input.mcpRecommendations.length,
+      totalOptimizationLatencyMs: Date.now() - startedAt,
+      ...(input.deterministicResult?.capability
+        ? { capability: input.deterministicResult.capability }
+        : input.decision.deterministicCapability
+          ? { capability: input.decision.deterministicCapability }
+          : {}),
+      ...(input.contextBefore.quality === "UNAVAILABLE"
+        ? {}
+        : { contextBeforeEstimatedTokens: input.contextBefore.value }),
+      ...(input.contextAfter.quality === "UNAVAILABLE"
+        ? {}
+        : { contextAfterEstimatedTokens: input.contextAfter.value }),
+      ...(input.tokensAvoided.quality === "UNAVAILABLE"
+        ? {}
+        : { estimatedTokensAvoided: input.tokensAvoided.value }),
+      ...(providerUsed ? { providerUsed } : {}),
+      ...(input.contextSummary
+        ? { contextItemsAfter: input.contextSummary.items.length }
+        : {}),
+      ...(input.availableMcpCount !== undefined
+        ? { availableMcpCount: input.availableMcpCount }
+        : {}),
+      ...(input.mcpSelection
+        ? { selectedMcpCount: input.mcpSelection.selectedMCPs.length }
+        : {}),
+      ...(input.timings.classificationLatencyMs !== undefined
+        ? { classificationLatencyMs: input.timings.classificationLatencyMs }
+        : {}),
+      ...(input.timings.repositoryDiscoveryLatencyMs !== undefined
+        ? { repositoryDiscoveryLatencyMs: input.timings.repositoryDiscoveryLatencyMs }
+        : {}),
+      ...(input.timings.contextOptimizationLatencyMs !== undefined
+        ? { contextOptimizationLatencyMs: input.timings.contextOptimizationLatencyMs }
+        : {}),
+      ...(input.timings.routingLatencyMs !== undefined
+        ? { routingLatencyMs: input.timings.routingLatencyMs }
+        : {})
+    });
+
+    let analyticsRecord: AnalyticsRecordResult | undefined;
     try {
-      await this.dependencies.analyticsService.record({
+      analyticsRecord = await this.dependencies.analyticsService.record({
         timestamp: Date.now(),
         taskType: input.task.taskType,
         complexity: input.task.complexity,
@@ -681,7 +874,8 @@ export class DeterministicOptimizationPipeline
         estimatedTokensAvoided: input.tokensAvoided,
         taskBoundaryDetected: input.taskBoundary.boundaryDetected,
         durationMs: Date.now() - startedAt,
-        success: input.errors.length === 0
+        success: input.errors.length === 0,
+        runMetric
       });
     } catch {
       // Analytics failures are explicitly non-fatal.
@@ -718,7 +912,9 @@ export class DeterministicOptimizationPipeline
       },
       lessonsLearned,
       warnings: input.warnings,
-      errors: input.errors
+      errors: input.errors,
+      runMetric,
+      ...(analyticsRecord ? { analyticsRecord } : {})
     };
 
     if (input.deterministicResult) {
@@ -739,6 +935,7 @@ export function createDefaultOptimizationPipeline(options: {
   readonly config?: TokenOptimizerConfig;
   readonly analyticsStoragePath: string;
   readonly workspaceRoot?: string;
+  readonly analyticsService?: AnalyticsService;
 }): DeterministicOptimizationPipeline {
   const config = options.config ?? createDefaultConfig();
   const classifier = new DeterministicTaskClassifier({
@@ -765,17 +962,17 @@ export function createDefaultOptimizationPipeline(options: {
     new TokenSaverAdapter(config.integrations.tokenSaver)
   ] as const;
   const terminalOptimizer = createCommandOutputOptimizer(config);
+  const mcpRegistry = createDefaultMCPRegistry();
   const mcpSelector = new DeterministicMCPSelector(
-    createDefaultMCPRegistry(),
+    mcpRegistry,
     new DeterministicMCPRequirementDetector(),
     config.mcpOptimization
   );
   const modelRouter = new DeterministicModelRouter();
   const platformRouter = new DeterministicPlatformRouter(config.m365Routing);
-  const analyticsService = createAnalyticsService(
-    config,
-    options.analyticsStoragePath
-  );
+  const analyticsService =
+    options.analyticsService ??
+    createAnalyticsService(config, options.analyticsStoragePath);
   const lessonsEngine = createLessonsLearnedEngine(analyticsService, config);
   const instructionAnalyzer = createInstructionAnalyzer(config);
 
@@ -793,6 +990,7 @@ export function createDefaultOptimizationPipeline(options: {
     modelRouter,
     platformRouter,
     analyticsService,
+    mcpRegistry,
     lessonsEngine,
     instructionAnalyzer,
     snipAdapter,
@@ -910,6 +1108,48 @@ function summarizeContextResult(result: {
     overBudget: result.overBudget,
     compressionRecommended: result.compressionRecommended
   };
+}
+
+function summarizeResolvedContextPaths(
+  resolvedContextPaths: readonly string[]
+): { readonly candidateFiles: number; readonly filesInspected: number } {
+  return {
+    candidateFiles: resolvedContextPaths.length,
+    filesInspected: resolvedContextPaths.length
+  };
+}
+
+function countUniqueSelectedFiles(
+  contextSummary: ContextOptimizationSummary
+): number {
+  return new Set(contextSummary.items.map((item) => item.sourcePath)).size;
+}
+
+function determineOptimizationStrategy(
+  executionPath: ExecutionPath,
+  contextSummary: ContextOptimizationSummary | undefined,
+  terminalSummary: TerminalOptimizationSummary | undefined,
+  providerUsed: string | undefined
+): string {
+  if (executionPath === "DETERMINISTIC") {
+    return "DETERMINISTIC_EXECUTION";
+  }
+  if (contextSummary && terminalSummary) {
+    return providerUsed
+      ? "PROVIDER_AUGMENTED_CONTEXT_AND_TERMINAL_OPTIMIZATION"
+      : "CONTEXT_AND_TERMINAL_OPTIMIZATION";
+  }
+  if (contextSummary) {
+    return providerUsed
+      ? "PROVIDER_AUGMENTED_CONTEXT_OPTIMIZATION"
+      : "CONTEXT_OPTIMIZATION";
+  }
+  if (terminalSummary) {
+    return providerUsed
+      ? "PROVIDER_AUGMENTED_TERMINAL_OPTIMIZATION"
+      : "TERMINAL_OUTPUT_REDUCTION";
+  }
+  return "NO_ADDITIONAL_OPTIMIZATION";
 }
 
 function hasProviderStatuses(

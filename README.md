@@ -218,6 +218,136 @@ The dashboard and tool output expose:
 - `Context After`: estimated input context after optimization.
 - `Estimated Tokens Avoided`: `Context Before - Context After`.
 - `Reduction %`: estimated reduction percentage.
+
+## Team-Scale Projection
+
+Phase 5 extends the existing benchmark report with a configurable team-scale projection model. It projects organizational impact from measured benchmark evidence plus explicit user-supplied assumptions.
+
+Primary inputs:
+
+- `developerCount`
+- `tasksPerDeveloperPerDay`
+- `workingDaysPerMonth`
+- `adoptionRatePercent`
+- `optimizerUsageRatePercent`
+
+Optional assumptions:
+
+- `averageInputPricePerMillionTokens`
+- `averageOutputPricePerMillionTokens`
+- `averageMinutesPerRetry`
+- `averageMinutesPerExtraInteraction`
+
+Projection labels are intentionally explicit:
+
+- `MEASURED BENCHMARK METRIC`: observed benchmark evidence.
+- `PROJECTED`: organizational impact extrapolated from measured benchmark rates.
+- `ESTIMATED`: token or effort values based on estimates or explicit assumptions.
+- `HYPOTHETICAL COST SCENARIO`: optional price-based scenario, not realized savings.
+- `UNAVAILABLE`: not enough compatible source data or assumptions.
+
+Important guardrails:
+
+- Estimated context tokens are not GitHub Copilot billing tokens.
+- LLM invocations avoided are not premium requests saved.
+- Task-resolution elapsed-time reduction is not equivalent to productive developer hours saved.
+- Hypothetical cost scenarios are not realized financial savings.
+
+The projection includes:
+
+- Monthly and annual estimated context-token reduction.
+- Monthly and annual projected LLM-invocation avoidance.
+- Projected model-routing distribution across `NONE`, `LIGHTWEIGHT`, `STANDARD`, and `ADVANCED`.
+- Projected retries avoided, extra interactions avoided, and task-resolution elapsed-time delta.
+- Optional assumption-based developer-effort estimates.
+- Sensitivity analysis across adoption and optimizer-usage rates.
+- Deterministic evidence confidence classification: `HIGH`, `MEDIUM`, `LOW`, or `INSUFFICIENT_DATA`.
+
+Commands:
+
+- `Token Optimizer: Show Scale Projection`
+- `Token Optimizer: Export Scale Projection`
+
+## Repeatable Benchmark Suite
+
+Phase 6 adds a repeatable benchmark experiment runner on top of the existing benchmark and analytics system.
+
+What it adds:
+
+- Benchmark experiments with explicit test-case selection and repetition targets.
+- Expected run slots for `PLAIN_COPILOT` and `TOKEN_OPTIMIZER`.
+- Completion tracking for expected, recorded, missing, valid, partial, and invalid runs.
+- Experimental-control classification: `CONTROLLED`, `PARTIALLY_CONTROLLED`, `UNCONTROLLED`.
+- Cache-state tracking: `COLD`, `WARM`, `UNKNOWN`.
+- Evidence coverage, benchmark evidence confidence, variance, and outlier reporting.
+- Human-readable runbook and engineering evidence report generation.
+
+Core commands:
+
+- `Token Optimizer: Create Benchmark Experiment`
+- `Token Optimizer: Show Benchmark Progress`
+- `Token Optimizer: Export Benchmark Report`
+- `Token Optimizer: Show SLT Dashboard`
+- `Token Optimizer: Export SLT Report`
+
+Recommended procedure:
+
+1. Check out the exact repository commit to benchmark.
+2. Record the model and MCP configuration you intend to use.
+3. Create a benchmark experiment with the desired repetition count.
+4. Run the Plain Copilot case in a fresh controlled chat where applicable.
+5. Import or record the Plain Copilot evidence.
+6. Run the equivalent `#tokenOptimizer` case.
+7. Associate the optimizer run with the experiment, test case, and repetition.
+8. Record benchmark quality and productivity evidence.
+9. Repeat for all configured test cases and repetitions.
+10. Validate progress and review completion, controls, and evidence coverage.
+11. Export `benchmark-results.json`, `benchmark-summary.json`, `BENCHMARK.md`, and `RUNBOOK.md`.
+12. Export `SLT-REPORT.md`, `slt-summary.json`, and `slt-dashboard.html` for leadership review.
+
+## SLT Dashboard And Executive Report
+
+Phase 7 adds a presentation layer on top of the existing benchmark evidence. It does not change optimization behavior or benchmark methodology.
+
+The SLT view is organized around seven outcome questions:
+
+- context efficiency
+- AI avoidance
+- model efficiency
+- quality preservation
+- developer efficiency
+- scale
+- evidence strength
+
+Headline KPIs are derived from existing Phase 1-6 metrics and retain explicit evidence labels such as `ESTIMATED`, `DERIVED`, `MANUAL`, `PROJECTED`, or `UNAVAILABLE`.
+
+Commands:
+
+- `Token Optimizer: Show SLT Dashboard`
+- `Token Optimizer: Export SLT Report`
+
+Exported artifacts:
+
+- `SLT-REPORT.md`: executive markdown report
+- `slt-summary.json`: compact structured summary payload
+- `slt-dashboard.html`: self-contained local dashboard export
+
+Guardrails remain explicit:
+
+- Estimated context tokens are not GitHub Copilot billing tokens.
+- Actual Copilot billing savings remain `UNAVAILABLE` unless compatible evidence exists.
+- Team-scale values are projections based on user-supplied assumptions plus measured benchmark rates.
+- Task-time deltas are not equivalent to productive engineering hours saved.
+
+Important distinctions:
+
+- `AUTHORITATIVE`: directly observed trustworthy runtime evidence.
+- `ESTIMATED`: optimizer or scenario estimate, not authoritative billing.
+- `DERIVED`: deterministic calculation from recorded evidence.
+- `PROJECTED`: scaled scenario output from measured benchmark evidence.
+- `MANUAL`: explicitly entered by a human reviewer.
+- `IMPORTED`: externally supplied benchmark record.
+- `UNAVAILABLE`: not observed or not safely inferable.
 - Metric quality: currently `ESTIMATED` for the pipeline's context-token calculations.
 
 Example POC result from the project brief, not a guaranteed saving:
@@ -228,6 +358,127 @@ Example POC result from the project brief, not a guaranteed saving:
 - Reduction: `93.6%`
 
 These are estimated context tokens handled by Token Optimizer, not authoritative GitHub Copilot billing or usage tokens.
+
+Token Optimizer also records local metadata-only run metrics for reporting and later benchmark aggregation. Those metrics distinguish:
+
+- Authoritative optimizer decisions such as `llmRequired`, execution path, model tier, and platform recommendation.
+- Estimated context metrics such as `Context Before`, `Context After`, and `Estimated Tokens Avoided`.
+- Derived metrics such as reduction percentages and avoidance rates.
+
+The extension does not claim access to actual GitHub Copilot billing tokens, premium requests, or dollar savings.
+
+### Baseline Comparison
+
+Phase 2 adds a controlled benchmark layer for comparing:
+
+- `PLAIN_COPILOT`: baseline runs imported from JSON because plain Copilot usage is not automatically intercepted here.
+- `TOKEN_OPTIMIZER`: benchmark runs that reference existing Phase 1 optimizer telemetry by `runId`.
+
+Pairing is based on benchmark metadata such as `testCaseId`, `promptHash`, `repetitionNumber`, and `repositoryCommitHash` when available.
+
+Pair status is:
+
+- `VALID` when comparable benchmark conditions match.
+- `PARTIAL` when no mismatch is known but an important condition such as model metadata is missing.
+- `INVALID` when important conditions such as prompt hash, commit, or model explicitly differ.
+
+Important limitation:
+
+- `Estimated Context Reduction` is an optimizer-side estimate derived from Token Optimizer context metrics.
+- `Actual Copilot Token Reduction` is not claimed unless imported baseline data includes actual token measurements.
+- Missing plain Copilot token data remains `UNAVAILABLE`; optimizer estimates are never substituted for it.
+
+### Quality Measurement
+
+Phase 3 adds deterministic/manual quality measurement on top of the existing benchmark model.
+
+Quality score:
+
+- `0.0` to `5.0`
+- `5.0` = fully correct and complete
+- `4.x` = correct with minor omissions
+- `3.x` = partially correct but usable
+- `0-2.x` = materially incomplete or incorrect
+
+Task success states:
+
+- `SUCCESS`
+- `PARTIAL`
+- `FAILURE`
+- `UNAVAILABLE`
+
+Quality evidence can be:
+
+- `MANUAL`
+- `IMPORTED`
+- `DERIVED`
+- `ESTIMATED`
+- `AUTHORITATIVE`
+- `UNAVAILABLE`
+
+Token Optimizer does not currently use an LLM to grade its own output. Quality scoring in this phase is deterministic and/or manual, which avoids circular self-evaluation.
+
+Quality dimensions are task-specific and reusable. Examples include:
+
+- Common: `correctness`, `completeness`, `relevance`, `unnecessaryInformation`
+- Debugging: `rootCauseCorrect`, `failingComponentIdentified`, `fixCorrect`, `requiredFilesIdentified`
+- Code Search: `expectedReferencesFound`, `falsePositiveCount`, `missedReferenceCount`
+- Documentation: `responsibilitiesCovered`, `interfacesCovered`, `dependenciesCovered`, `errorHandlingCovered`
+- Architecture: `majorComponentsIdentified`, `relationshipsCorrect`, `entryPointsIdentified`, `importantDependenciesIdentified`
+- Refactoring: `behaviorPreserved`, `duplicatedLogicIdentified`, `proposedChangeValid`, `testsConsidered`
+- Test/Terminal analysis: `failingTestsIdentified`, `failureReasonCorrect`, `relevantStackTraceUsed`
+
+Ground truth remains metadata-only and optional. Benchmark definitions may include identifiers such as:
+
+- required files
+- required symbols
+- expected root-cause IDs
+- expected deterministic capability/path
+
+Ground truth is used for:
+
+- `retrievalPrecision`
+- `retrievalRecall`
+- proxy-based `contextEfficiency`
+
+If the evidence is incomplete, these metrics remain `UNAVAILABLE` rather than being fabricated.
+
+Quality preservation guardrails are configurable and default to:
+
+- maximum average quality drop: `0.2`
+- maximum task-success drop: `5` percentage points
+- minimum retrieval recall: `85%`
+- minimum quality coverage: `50%`
+
+Guardrail output is:
+
+- `QUALITY_PRESERVED`
+- `QUALITY_DEGRADED`
+- `INSUFFICIENT_DATA`
+
+### Productivity Metrics
+
+Phase 4 extends the same benchmark and quality evidence model with developer-productivity metrics that remain deterministic, explainable, and privacy-safe.
+
+Recorded or derived metrics include:
+
+- `firstAttemptSuccess`
+- `interactionCount`
+- `extraInteractionCount` relative to the benchmark case's expected interaction count
+- `retryCount` and retry-rate deltas
+- `timeToFirstResultMs`
+- `timeToSuccessfulResultMs`
+- `deterministicCompletion`
+- `repositoryExplorationCount`
+- `fileSelectionRate`
+- `inspectionEfficiency`
+- `filesAvoided`
+
+Productivity comparison never overrides quality guardrails:
+
+- If quality is degraded, productivity status is treated as degraded.
+- If productivity evidence is incomplete, the status remains `INSUFFICIENT_DATA`.
+- Reduced interactions or retries do not claim developer hours saved. Any future time or cost projection must be presented as an explicit estimate, not as observed fact.
 
 ## Commands
 
@@ -241,6 +492,16 @@ Current contributed commands from `package.json`:
 - `Token Optimizer: Show Lessons Learned`
 - `Token Optimizer: Reset Task Context`
 - `Token Optimizer: Show Optimization Status`
+- `Token Optimizer: Show Metrics Summary`
+- `Token Optimizer: Export Metrics`
+- `Token Optimizer: Import Benchmark Runs`
+- `Token Optimizer: Show Baseline Comparison`
+- `Token Optimizer: Record Benchmark Quality`
+- `Token Optimizer: Show Quality Summary`
+- `Token Optimizer: Show Productivity Summary`
+- `Token Optimizer: Export Benchmark`
+- `Token Optimizer: Show SLT Dashboard`
+- `Token Optimizer: Export SLT Report`
 - `Token Optimizer: Setup`
 - `Token Optimizer: Validate Setup`
 

@@ -268,7 +268,7 @@ const DEFAULT_CONFIG: TokenOptimizerConfig = {
     confidenceThreshold: 0.7
   },
   analytics: {
-    enabled: false,
+    enabled: true,
     collectLocalMetrics: true,
     retainDays: 14,
     localStorageEnabled: true,

@@ -3,6 +3,10 @@
   "displayName": "token_optimizer",
   "description": "VS Code extension scaffold for deterministic-first Copilot token optimization.",
   "version": "0.1.0",
+  "repository": {
+  "type": "git",
+  "url": "https://github.com/VinothTS/token_optimization.git"
+},
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -74,6 +78,66 @@
         "title": "Token Optimizer: Show Optimization Status"
       },
       {
+        "command": "tokenOptimizer.showMetricsSummary",
+        "title": "Token Optimizer: Show Metrics Summary"
+      },
+      {
+        "command": "tokenOptimizer.exportMetrics",
+        "title": "Token Optimizer: Export Metrics"
+      },
+      {
+        "command": "tokenOptimizer.importBenchmarkRuns",
+        "title": "Token Optimizer: Import Benchmark Runs"
+      },
+      {
+        "command": "tokenOptimizer.showBaselineComparison",
+        "title": "Token Optimizer: Show Baseline Comparison"
+      },
+      {
+        "command": "tokenOptimizer.recordBenchmarkQuality",
+        "title": "Token Optimizer: Record Benchmark Quality"
+      },
+      {
+        "command": "tokenOptimizer.showQualitySummary",
+        "title": "Token Optimizer: Show Quality Summary"
+      },
+      {
+        "command": "tokenOptimizer.showProductivitySummary",
+        "title": "Token Optimizer: Show Productivity Summary"
+      },
+      {
+        "command": "tokenOptimizer.createBenchmarkExperiment",
+        "title": "Token Optimizer: Create Benchmark Experiment"
+      },
+      {
+        "command": "tokenOptimizer.showBenchmarkProgress",
+        "title": "Token Optimizer: Show Benchmark Progress"
+      },
+      {
+        "command": "tokenOptimizer.showScaleProjection",
+        "title": "Token Optimizer: Show Scale Projection"
+      },
+      {
+        "command": "tokenOptimizer.exportBenchmark",
+        "title": "Token Optimizer: Export Benchmark"
+      },
+      {
+        "command": "tokenOptimizer.exportScaleProjection",
+        "title": "Token Optimizer: Export Scale Projection"
+      },
+      {
+        "command": "tokenOptimizer.exportBenchmarkReport",
+        "title": "Token Optimizer: Export Benchmark Report"
+      },
+      {
+        "command": "tokenOptimizer.showSLTDashboard",
+        "title": "Token Optimizer: Show SLT Dashboard"
+      },
+      {
+        "command": "tokenOptimizer.exportSLTReport",
+        "title": "Token Optimizer: Export SLT Report"
+      },
+      {
         "command": "tokenOptimizer.setup",
         "title": "Token Optimizer: Setup"
       },
@@ -88,6 +152,12 @@
     "clean": "rm -rf dist",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "test:all": "npm run build && node --test dist/tests/*.test.js",
+    "benchmark:validate": "npm run build && node --test dist/tests/benchmark.test.js",
+    "benchmark:quality": "npm run build && node --test dist/tests/benchmarkQuality.test.js",
+    "benchmark:productivity": "npm run build && node --test dist/tests/benchmarkProductivity.test.js",
+    "benchmark:scale": "npm run build && node --test dist/tests/benchmarkScaleProjection.test.js",
+    "benchmark:report": "npm run build && node --test dist/tests/benchmarkExperiment.test.js",
+    "benchmark:slt-report": "npm run build && node --test dist/tests/sltDashboard.test.js",
     "package:vsix": "vsce package --no-dependencies"
   },
   "devDependencies": {

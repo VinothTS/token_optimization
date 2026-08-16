@@ -53,7 +53,16 @@ test("classifies architecture requests", () => {
 
   assert.equal(result.taskType, "ARCHITECTURE");
   assert.equal(result.complexity, "ADVANCED");
-  assert.equal(result.requiresRepositoryContext, false);
+  assert.equal(result.requiresRepositoryContext, true);
+});
+
+test("architecture analysis requests require repository context", () => {
+  const result = classifier.classify(
+    "Analyze the architecture of this repository. Identify the major components and explain how they interact."
+  );
+
+  assert.equal(result.taskType, "ARCHITECTURE");
+  assert.equal(result.requiresRepositoryContext, true);
 });
 
 test("classifies ticket checks as MCP operations", () => {
