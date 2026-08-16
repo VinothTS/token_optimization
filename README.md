@@ -1,743 +1,405 @@
 # Token Optimizer
 
-## Overview
+Token Optimizer is a VS Code extension that provides a context-engineering layer for GitHub Copilot through an explicit Language Model Tool integration. In Copilot Chat, invoke it with:
 
-Token Optimizer is a VS Code extension that reduces unnecessary GitHub Copilot context and model usage without changing repository business logic.
+```text
+#tokenOptimizer
+```
 
-Core principle:
+The core objective is to provide the smallest useful context that preserves task success. Token Optimizer does this with bounded repository discovery, deterministic execution where AI is unnecessary, task-aware context selection, model-tier recommendation, MCP recommendation, terminal/output reduction where applicable, and metadata-only metrics for benchmark evidence.
 
-`deterministic tool/script -> local/cached processing -> lightweight model -> standard model -> advanced model`
-
-Token Optimizer estimates context tokens handled by its own pipeline. These are not authoritative GitHub Copilot billing tokens.
-
-## Key Capabilities
-
-- Deterministic-first execution for repository search, file listing, line counting, git inspection, and similar local tasks.
-- Bounded repository-context discovery instead of broad whole-repo reads.
-- Targeted context reduction with file slices, range reads, and output reduction.
-- Before/after estimated context token reporting.
-- Model-tier recommendations instead of always escalating to the strongest model.
-- MCP minimization to the smallest recommended set.
-- Task/session boundary detection.
-- Optional adapter surfaces for Snip, Headroom, RTK, Caveman, and Token Saver.
-- Local analytics and Lessons Learned support.
-- M365 recommendation for nontechnical writing and document-style tasks.
+Important: Token Optimizer does not transparently intercept every GitHub Copilot request. It operates through the contributed `#tokenOptimizer` tool path and the extension commands documented below.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    D[Developer] --> C[Copilot Agent]
-    C --> T[#tokenOptimizer]
-    T --> TC[Task Classifier]
-    TC --> DF[Deterministic-First Decision]
-
-    DF -->|Deterministic task| SR[Script Registry / Executor]
-    SR --> R1[Result]
-    R1 --> NLLM[No LLM]
-
-    DF -->|AI-required task| RCD[Repository Context Discovery]
-    RCD --> CB[Context Before Estimate]
-    CB --> CO[Context Optimizer]
-    CO --> OEP[Optional External Providers]
-    OEP --> CA[Context After Estimate]
-    CA --> MCP[MCP Selector]
-    MCP --> MR[Model Router]
-    MR --> COP[Copilot]
-    COP --> AN[Analytics]
-    AN --> LL[Lessons Learned]
+    A[Developer] --> B[GitHub Copilot Agent]
+    B --> C[#tokenOptimizer]
+    C --> D[VS Code Language Model Tool]
+    D --> E[Active Workspace Resolution]
+    E --> F[Task Classification]
+    F --> G[Deterministic-First Decision]
+    G --> H[Repository Context Discovery]
+    H --> I[Raw Context / Context Before]
+    I --> J[Built-in Context Optimization]
+    J --> K[Optimized Context / Context After]
+    K --> L[Model + MCP Routing]
+    L --> M[Shared Runtime State]
+    M --> N[Metadata-only Analytics]
+    N --> O[Copilot]
 ```
 
 ```mermaid
-flowchart LR
-    subgraph L1[Layer 1]
-      A[Copilot-native configuration and instructions]
-    end
-    subgraph L2[Layer 2]
-      B[VS Code Token Optimizer extension]
-    end
-    A --> B
+flowchart TD
+    A[Task] --> B{Can deterministic capability solve it?}
+    B -->|YES| C[Deterministic execution]
+    C --> D[LLM invocation avoided]
+    B -->|NO| E[Repository/context optimization]
+    E --> F[Copilot receives optimized context and metadata]
 ```
 
-More module-level detail is in [docs/architecture.md](docs/architecture.md).
+The implementation centers on `DeterministicOptimizationPipeline` in `src/pipeline`, with classifiers in `src/classifier`, deterministic decisions and script execution in `src/decision` and `src/scripts`, context selection in `src/context`, model routing in `src/models`, MCP selection in `src/mcp`, analytics and benchmarks in `src/analytics` and `src/benchmark`, and runtime view state in `src/runtimeState`.
 
-## Request Flow
+The extension activates on `onStartupFinished` and `onLanguageModelTool:token_optimizer`. The contributed Language Model Tool is named `token_optimizer`, has `toolReferenceName: "tokenOptimizer"`, and can be referenced from Copilot Chat prompts as `#tokenOptimizer`.
 
-For `#tokenOptimizer <task>`, the extension classifies the task, checks whether a deterministic path is sufficient, and only prepares reduced AI context when deterministic handling is not enough.
+## What Gets Optimized
 
-Deterministic example:
+- Repository context reduction: bounded discovery and file/range selection instead of broad whole-repo reads.
+- Deterministic execution: repository search, file search/listing, line counts, JSON/YAML checks, git status/diff, log filtering, SQL formatting, known test execution, and symbol reference lookup when supported.
+- Task-aware context selection: task classification influences required context, likely files, tools, MCPs, and model tier.
+- Model routing: recommendations use `NONE`, `LIGHTWEIGHT`, `AUTO`, `STANDARD`, and `ADVANCED`.
+- MCP recommendation: the selector recommends the smallest detected set, currently including built-in Jira and Snowflake definitions.
+- Terminal output reduction: large stdout/stderr can be reduced through optional providers or the built-in reducer.
+- Metrics: local metadata records describe estimated context reduction, LLM avoidance, routing, latency, quality, productivity, and benchmark evidence.
+
+## Context Metrics
+
+All before/after token values are ESTIMATED CONTEXT TOKENS.
+
+| Metric | Meaning |
+| --- | --- |
+| `Context Before` | Estimated size of the relevant raw candidate context identified before Token Optimizer reduction. |
+| `Context After` | Estimated size of the optimized context retained after context-selection/reduction logic. |
+| `Estimated Tokens Avoided` | `Context Before - Context After`. |
+| `Estimated Reduction %` | `(Context Before - Context After) / Context Before x 100`. |
+
+These values are not authoritative GitHub Copilot input tokens, GitHub Copilot billing tokens, GitHub Copilot premium requests, guaranteed dollar savings, or proof of realized cost reduction. The built-in token estimator is deterministic and currently uses a character-based estimate (`chars_div_4`).
+
+## Example Smoke-Test Result
+
+SINGLE OBSERVED SMOKE-TEST RESULT:
+
+| Field | Value |
+| --- | --- |
+| Task Type | `ARCHITECTURE` |
+| Complexity | `ADVANCED` |
+| Execution Path | `ADVANCED_MODEL` |
+| Model Tier | `ADVANCED` |
+| Context Before | 1,305,275 estimated tokens |
+| Context After | 49,292 estimated tokens |
+| Estimated Tokens Avoided | 1,255,983 |
+| Estimated Reduction | 96.2% |
+| Optimizer Overhead | 392 ms for that individual architecture run |
+| Provider | Built-in only |
+
+This is a single observed smoke-test result, not an average, benchmark result, guaranteed reduction, expected result for all repositories, or actual Copilot billing savings. Repeatable benchmark evidence is required before making aggregate performance claims.
+
+## Deterministic Execution Example
+
+A repository-search smoke test was handled deterministically:
 
 ```text
-#tokenOptimizer Find all files referencing ChatPromptTemplate
+#tokenOptimizer Find all files referencing ChatPromptTemplate.
 ```
 
-Conceptually:
+Observed aggregate after two smoke-test runs:
 
-- Deterministic: `YES`
-- LLM required: `NO`
-- Model tier: `NONE`
-- Capability: `REPOSITORY_SEARCH`
+| Metric | Value |
+| --- | --- |
+| Total Tasks | 2 |
+| Deterministic | 1 |
+| AI Required | 1 |
+| LLM Invocations Avoided | 1 |
+| Avoidance Rate | 50% |
+| Model Routing | `NONE`: 50%, `ADVANCED`: 50% |
+| Context-metric Coverage | 50% |
 
-AI-required example:
+Context coverage is 50% because the deterministic run did not require AI context generation, so `Context Before` and `Context After` were intentionally unavailable for that run. The 50% avoidance rate is only this two-run smoke-test result, not an expected production rate.
+
+## Using It With Copilot
+
+1. Install the VSIX.
+2. Restart VS Code.
+3. Open the target application repository.
+4. Sign into GitHub Copilot.
+5. Open Copilot Chat.
+6. Use Agent mode where required.
+7. Type `#`.
+8. Select `#tokenOptimizer`.
+9. Provide the task.
+
+Example:
 
 ```text
-#tokenOptimizer Explain how this project creates and executes a basic chain.
+#tokenOptimizer Analyze the architecture of this repository.
+Identify the major components and explain how they interact.
+Inspect only files necessary to answer the question.
 ```
 
-Conceptually, Token Optimizer will:
+After a run, inspect the latest result with `Token Optimizer: Show Optimization Status`, `Token Optimizer: Show Metrics Summary`, `Token Optimizer: Show Decision`, or `Token Optimizer: Show Context Analysis`.
 
-1. Discover likely relevant files.
-2. Estimate raw context size.
-3. Reduce context to targeted file slices or summaries.
-4. Estimate final context size.
-5. Recommend a model tier.
-6. Return reduced context and metadata through the VS Code Language Model Tool API.
+## Workspace Behavior
 
-## Prerequisites
+Token Optimizer dynamically resolves the active VS Code workspace. It does not require hardcoded local paths. Repository-aware tasks such as `ARCHITECTURE` use bounded repository discovery against the active target workspace. If no valid workspace is open, repository-context metrics may be unavailable and tool invocation returns an open-workspace error.
 
-- VS Code: `^1.95.0` from `package.json`.
-- Node.js: no minimum version is declared in `package.json`.
-- npm: required to install dependencies and run scripts.
-- GitHub Copilot access: required to use `#tokenOptimizer` in Copilot Chat.
-- OS: no repository-specific OS restriction is declared.
+Both `Token Optimizer: Analyze Current Task` and `#tokenOptimizer` update the same shared runtime state. That lets status commands inspect the latest successful optimizer run regardless of whether it came from a command or the Copilot tool.
 
-## Setup on a New Laptop
+## Task Types
 
-Exact command sequence:
+The classifier currently emits:
+
+`DOCUMENTATION`, `FORMATTING`, `REFACTORING`, `SIMPLE_CODE_GENERATION`, `CODE_SEARCH`, `FILE_OPERATION`, `DEBUGGING`, `ARCHITECTURE`, `DATA_ANALYSIS`, `TERMINAL`, `MCP_OPERATION`, `RESEARCH`, `TESTING`, `MOBILE_DEVELOPMENT`, `BUSINESS_WRITING`, and `UNKNOWN`.
+
+Classification influences deterministic eligibility, repository context requirement, context optimization, model-tier recommendation, platform recommendation, and MCP recommendation.
+
+## Model Routing
+
+Model tier values are `NONE`, `LIGHTWEIGHT`, `AUTO`, `STANDARD`, and `ADVANCED`. These are optimizer recommendations/routing decisions, not a guarantee of Copilot billing behavior. Deterministic runs use `NONE`; architecture and mobile-development tasks commonly route to `ADVANCED`; documentation, formatting, business writing, simple generation, refactoring, and testing often route to `LIGHTWEIGHT`; debugging commonly routes to `STANDARD` or `ADVANCED` depending on signals.
+
+## Command Reference
+
+Generated from `package.json` contributed commands:
+
+| Command | Purpose |
+| --- | --- |
+| `Token Optimizer: Analyze Current Task` | Analyze selected text or prompted task and update shared runtime state. |
+| `Token Optimizer: Show Decision` | Show the latest task type, deterministic decision, execution path, model tier, provider, and MCP count. |
+| `Token Optimizer: Show Context Analysis` | Show latest context before/after estimates, file counts, provider, MCP, and latency. |
+| `Token Optimizer: Show Script Registry` | List registered deterministic scripts/capabilities. |
+| `Token Optimizer: Analyze Instructions` | Analyze workspace instruction files and recommendations. |
+| `Token Optimizer: Show Lessons Learned` | Show local lessons-learned recommendations when available. |
+| `Token Optimizer: Reset Task Context` | Reset pipeline task context and shared runtime state. |
+| `Token Optimizer: Show Optimization Status` | Show the latest optimization dashboard text or ready state. |
+| `Token Optimizer: Show Metrics Summary` | Read local analytics and render aggregate metrics. |
+| `Token Optimizer: Export Metrics` | Export local metrics JSON to extension global storage. |
+| `Token Optimizer: Import Benchmark Runs` | Import benchmark run evidence from JSON. |
+| `Token Optimizer: Show Baseline Comparison` | Render benchmark summary comparing plain and optimizer runs. |
+| `Token Optimizer: Record Benchmark Quality` | Import benchmark quality/productivity evidence from JSON. |
+| `Token Optimizer: Show Quality Summary` | Render benchmark quality summary. |
+| `Token Optimizer: Show Productivity Summary` | Render benchmark productivity summary. |
+| `Token Optimizer: Create Benchmark Experiment` | Create a benchmark experiment with target repetitions. |
+| `Token Optimizer: Show Benchmark Progress` | Show completion, missing runs, and benchmark summary for an experiment. |
+| `Token Optimizer: Show Scale Projection` | Prompt for projection assumptions and render team-scale projection. |
+| `Token Optimizer: Export Benchmark` | Export benchmark evidence JSON. |
+| `Token Optimizer: Export Scale Projection` | Export benchmark evidence with scale projection JSON. |
+| `Token Optimizer: Export Benchmark Report` | Export benchmark results, summary, runbook, and markdown report. |
+| `Token Optimizer: Show SLT Dashboard` | Render leadership dashboard for a benchmark experiment and projection. |
+| `Token Optimizer: Export SLT Report` | Export `SLT-REPORT.md`, `slt-summary.json`, and `slt-dashboard.html`. |
+| `Token Optimizer: Setup` | Inspect workspace setup and optional components. |
+| `Token Optimizer: Validate Setup` | Validate workspace access, policy, analytics storage, and setup health. |
+
+## Setup From A New Laptop
+
+Prerequisites:
+
+- Git.
+- Node.js compatible with the dependency tree. Several locked dev dependencies require Node.js 22 or newer.
+- npm.
+- Visual Studio Code `^1.95.0`.
+- GitHub Copilot access and VS Code/Copilot authentication for `#tokenOptimizer`.
+
+Clone, install, build, and test:
 
 ```bash
-git clone <your-repo-url>
-cd <cloned-repo-dir>
+git clone https://github.com/VinothTS/token_optimization.git
+cd token_optimization
 npm install
 npm run build
-npm run test
-npx vsce package --no-dependencies
-ls -lh ./token-optimizer-0.1.0.vsix
+npm test
 ```
 
-This repository does not currently define a lint script in `package.json`.
-
-Detailed setup notes are in [docs/SETUP.md](docs/SETUP.md).
-
-## Build
-
-```bash
-npm run build
-```
-
-A successful build emits compiled files under `dist/`, including `dist/src/extension.js` and compiled tests under `dist/tests/`.
-
-## Tests
-
-Full test command:
-
-```bash
-npm run test
-```
-
-This currently runs:
-
-```bash
-npm run build && node --test dist/tests/*.test.js
-```
-
-`npm run test:all` is also defined and currently matches the same full suite.
-
-## Package VSIX
-
-Package command:
+Package the VSIX:
 
 ```bash
 npx vsce package --no-dependencies
 ```
 
-The generated artifact is `./token-optimizer-0.1.0.vsix`.
-
-Helpful inspection commands:
+Install with the VS Code CLI:
 
 ```bash
-ls -lh ./token-optimizer-0.1.0.vsix
-unzip -l ./token-optimizer-0.1.0.vsix | sed -n '1,80p'
+code --install-extension ./token-optimizer-<version>.vsix --force
 ```
 
-## Install VSIX
+If `code` is unavailable on macOS, open VS Code, run `Shell Command: Install 'code' command in PATH` from the Command Palette, then retry the install command.
 
-CLI:
-
-```bash
-code --install-extension ./token-optimizer-0.1.0.vsix --force
-```
-
-UI:
-
-1. Open Extensions.
-2. Open the `...` menu.
-3. Choose `Install from VSIX...`.
-
-If `code` is missing on macOS:
-
-1. Open the Command Palette.
-2. Run `Shell Command: Install 'code' command in PATH`.
-
-## First-Time Setup
-
-Run:
-
-1. `Token Optimizer: Setup`
-2. `Token Optimizer: Validate Setup`
-
-Expected statuses:
-
-- `READY`: working as expected.
-- `DISABLED`: intentionally off in configuration.
-- `OPTIONAL_MISSING`: optional item is not configured or not present.
-- `MISCONFIGURED`: configured incorrectly.
-- `ERROR`: validation failed.
-
-Optional missing tools do not make the core extension unusable.
-
-## GitHub Copilot Integration
-
-1. Sign into GitHub Copilot in VS Code.
-2. Open Copilot Chat.
-3. Switch to Agent mode.
-4. Verify `#tokenOptimizer` appears as an available tool.
-5. Invoke it, for example:
+GUI install path:
 
 ```text
-#tokenOptimizer Explain how this repository initializes its chain.
+Extensions -> ... -> Install from VSIX...
 ```
 
-The extension uses VS Code's official Language Model Tool mechanism. It does not transparently intercept every Copilot prompt.
+First run:
 
-## Token Metrics
+1. Open a workspace in VS Code.
+2. Run `Token Optimizer: Setup`.
+3. Run `Token Optimizer: Validate Setup`.
+4. Open Copilot Chat in Agent mode.
+5. Verify `#tokenOptimizer` is available.
 
-The dashboard and tool output expose:
+## Development Workflow
 
-- `Context Before`: estimated input context before optimization.
-- `Context After`: estimated input context after optimization.
-- `Estimated Tokens Avoided`: `Context Before - Context After`.
-- `Reduction %`: estimated reduction percentage.
+Useful npm scripts from `package.json`:
 
-## Team-Scale Projection
+| Script | Command |
+| --- | --- |
+| `build` | `tsc -p tsconfig.json` |
+| `clean` | `rm -rf dist` |
+| `test` | `npm run build && node --test dist/tests/*.test.js` |
+| `test:all` | `npm run build && node --test dist/tests/*.test.js` |
+| `benchmark:validate` | `npm run build && node --test dist/tests/benchmark.test.js` |
+| `benchmark:quality` | `npm run build && node --test dist/tests/benchmarkQuality.test.js` |
+| `benchmark:productivity` | `npm run build && node --test dist/tests/benchmarkProductivity.test.js` |
+| `benchmark:scale` | `npm run build && node --test dist/tests/benchmarkScaleProjection.test.js` |
+| `benchmark:report` | `npm run build && node --test dist/tests/benchmarkExperiment.test.js` |
+| `benchmark:slt-report` | `npm run build && node --test dist/tests/sltDashboard.test.js` |
+| `package:vsix` | `vsce package --no-dependencies` |
 
-Phase 5 extends the existing benchmark report with a configurable team-scale projection model. It projects organizational impact from measured benchmark evidence plus explicit user-supplied assumptions.
+Do not commit generated or local-only artifacts such as `node_modules/`, `dist/`, `*.vsix`, `.env`, `.env.*`, `*.log`, `tmp/`, `temp/`, `.cache/`, or coverage output.
 
-Primary inputs:
+Current validation snapshot at this README update: 281 passed / 0 failed. This is a point-in-time snapshot, not a permanent guarantee.
+
+## Metrics Architecture
+
+Analytics is metadata-only. Run-level metrics include task type, complexity, deterministic candidate, LLM required, execution path, model tier, platform recommendation, context before/after, estimated tokens avoided, estimated reduction, candidate/inspected/selected/skipped file counts, provider used, MCP availability/recommendation/selection counts, optimizer latency, workspace identity hash, and quality labels.
+
+Aggregates include total runs, deterministic runs, AI-required runs, runs with context metrics, total estimated context before/after, total estimated tokens avoided, average and median estimated reduction, LLM invocation avoidance count/rate, model routing distribution, execution path distribution, MCP reduction, optimizer latency average/median/P95, and metric coverage.
+
+Metric quality labels used by the implementation include `AUTHORITATIVE`, `MEASURED`, `ESTIMATED`, `DERIVED`, `MANUAL`, `IMPORTED`, `PROJECTED`, and `UNAVAILABLE`, depending on whether a value came from runtime state, imported/manual benchmark evidence, deterministic derivation, projection math, or missing evidence.
+
+Analytics defaults:
+
+- `analytics.enabled`: `true`
+- `analytics.collectLocalMetrics`: `true`
+- `analytics.localStorageEnabled`: `true`
+- `analytics.sourceContentStorage`: `false`
+- `analytics.retainDays`: `14`
+- `analytics.maximumEvents`: `500`
+
+Explicit user, workspace, or team policy can disable analytics or local persistence. Analytics must not persist source code, prompt contents, terminal contents, credentials, secrets, environment variables, or personal filesystem paths. Tests verify source text, prompt text, and terminal contents are not stored, and workspace identity is hashed.
+
+Configuration is loaded from VS Code `tokenOptimizer.*` settings, then repository policy from `.token-optimizer/policy.json` is applied when present. The current repository policy sets recommendation mode, enforces supported capabilities, caps recommended MCPs at 2, and keeps source-content analytics storage disabled.
+
+## Benchmarking
+
+The benchmark system compares:
+
+| Configuration | Meaning |
+| --- | --- |
+| `PLAIN_COPILOT` | GitHub Copilot without Token Optimizer evidence for the paired case. |
+| `TOKEN_OPTIMIZER` | GitHub Copilot using the `#tokenOptimizer` path. |
+
+Controlled variables should include the same repository, same commit, same prompt, same Copilot model, same VS Code version, same Copilot version, same MCP configuration, and same starting state. Only Token Optimizer OFF/ON should differ.
+
+Benchmark concepts implemented in source include benchmark experiments, 10 benchmark test cases (`TC01` through `TC10`), repetitions, run slots, run pairing, valid pairs, partial pairs, invalid pairs, evidence coverage, validation notes, variance/outlier reporting, confidence classification, hypothesis status, benchmark runbook generation, benchmark exports, and quality guardrails.
+
+Plain Copilot baseline evidence may need to be recorded manually or imported, depending on available APIs. Missing evidence stays `UNAVAILABLE`, `N/A`, or `INSUFFICIENT_DATA`.
+
+Recommended evaluation workflow:
+
+| Stage | Runs |
+| --- | --- |
+| Smoke test | Architecture: Plain x 2, Optimizer x 2; Debugging: Plain x 2, Optimizer x 2; Deterministic search: Plain x 2, Optimizer x 2; 12 runs total. |
+| Full benchmark | 10 test cases x 2 configurations x 5 repetitions = 100 target runs. |
+
+This is a recommended methodology, not a hard requirement unless enforced by the benchmark experiment settings.
+
+## Quality And Productivity
+
+Context reduction alone is not sufficient. A useful optimized result must preserve task quality and success.
+
+Quality evidence supports task success (`SUCCESS`, `PARTIAL`, `FAILURE`, `UNAVAILABLE`), quality dimension outcomes (`PASS`, `PARTIAL`, `FAIL`, `UNAVAILABLE`), quality score, quality delta, task-success delta, retrieval precision/recall, required-file identification, root-cause correctness, fix correctness, and quality preservation status (`QUALITY_PRESERVED`, `QUALITY_DEGRADED`, `INSUFFICIENT_DATA`).
+
+Implemented quality dimensions include correctness, completeness, relevance, unnecessary information, root-cause correctness, failing component identification, fix correctness, required files identified, expected references found, false positives, missed references, responsibilities/interfaces/dependencies/error handling covered, architecture components and relationships, behavior preservation, proposed change validity, tests considered, failing tests, failure reason, relevant stack trace, and LLM invocation avoidance.
+
+Productivity evidence includes first-attempt success, interaction count, retry count, retries avoided, time to successful result, deterministic completion, repository exploration, files avoided, inspection efficiency, and productivity comparison status (`PRODUCTIVITY_IMPROVED`, `PRODUCTIVITY_NEUTRAL`, `PRODUCTIVITY_DEGRADED`, `INSUFFICIENT_DATA`).
+
+Developer-hours savings must not be claimed unless benchmark evidence and explicit assumptions support that projection.
+
+## Scale Projections
+
+Scale projection scenarios are `SMALL_TEAM`, `MEDIUM_TEAM`, `LARGE_TEAM`, `ENTERPRISE`, and `CUSTOM`. If no scenario is supplied, the code infers by developer count: 50, 100, 500, and 1000 map to the named scenarios; other values use `CUSTOM`.
+
+Scale projections combine measured benchmark rates with explicit adoption/usage assumptions:
 
 - `developerCount`
 - `tasksPerDeveloperPerDay`
 - `workingDaysPerMonth`
 - `adoptionRatePercent`
 - `optimizerUsageRatePercent`
+- optional `averageInputPricePerMillionTokens`
+- optional `averageOutputPricePerMillionTokens`
+- optional `averageMinutesPerRetry`
+- optional `averageMinutesPerExtraInteraction`
 
-Optional assumptions:
+They project task volume, estimated context reduction, LLM invocation avoidance, model routing, productivity, sensitivity scenarios, team-size comparisons, and hypothetical cost scenarios. Treat measured benchmark evidence, projected organizational impact, and hypothetical cost scenarios as separate categories. Actual GitHub Copilot billing savings remain `UNAVAILABLE` unless authoritative usage data is separately available.
 
-- `averageInputPricePerMillionTokens`
-- `averageOutputPricePerMillionTokens`
-- `averageMinutesPerRetry`
-- `averageMinutesPerExtraInteraction`
+## SLT Dashboard And Reporting
 
-Projection labels are intentionally explicit:
-
-- `MEASURED BENCHMARK METRIC`: observed benchmark evidence.
-- `PROJECTED`: organizational impact extrapolated from measured benchmark rates.
-- `ESTIMATED`: token or effort values based on estimates or explicit assumptions.
-- `HYPOTHETICAL COST SCENARIO`: optional price-based scenario, not realized savings.
-- `UNAVAILABLE`: not enough compatible source data or assumptions.
-
-Important guardrails:
-
-- Estimated context tokens are not GitHub Copilot billing tokens.
-- LLM invocations avoided are not premium requests saved.
-- Task-resolution elapsed-time reduction is not equivalent to productive developer hours saved.
-- Hypothetical cost scenarios are not realized financial savings.
-
-The projection includes:
-
-- Monthly and annual estimated context-token reduction.
-- Monthly and annual projected LLM-invocation avoidance.
-- Projected model-routing distribution across `NONE`, `LIGHTWEIGHT`, `STANDARD`, and `ADVANCED`.
-- Projected retries avoided, extra interactions avoided, and task-resolution elapsed-time delta.
-- Optional assumption-based developer-effort estimates.
-- Sensitivity analysis across adoption and optimizer-usage rates.
-- Deterministic evidence confidence classification: `HIGH`, `MEDIUM`, `LOW`, or `INSUFFICIENT_DATA`.
-
-Commands:
-
-- `Token Optimizer: Show Scale Projection`
-- `Token Optimizer: Export Scale Projection`
-
-## Repeatable Benchmark Suite
-
-Phase 6 adds a repeatable benchmark experiment runner on top of the existing benchmark and analytics system.
-
-What it adds:
-
-- Benchmark experiments with explicit test-case selection and repetition targets.
-- Expected run slots for `PLAIN_COPILOT` and `TOKEN_OPTIMIZER`.
-- Completion tracking for expected, recorded, missing, valid, partial, and invalid runs.
-- Experimental-control classification: `CONTROLLED`, `PARTIALLY_CONTROLLED`, `UNCONTROLLED`.
-- Cache-state tracking: `COLD`, `WARM`, `UNKNOWN`.
-- Evidence coverage, benchmark evidence confidence, variance, and outlier reporting.
-- Human-readable runbook and engineering evidence report generation.
-
-Core commands:
-
-- `Token Optimizer: Create Benchmark Experiment`
-- `Token Optimizer: Show Benchmark Progress`
-- `Token Optimizer: Export Benchmark Report`
-- `Token Optimizer: Show SLT Dashboard`
-- `Token Optimizer: Export SLT Report`
-
-Recommended procedure:
-
-1. Check out the exact repository commit to benchmark.
-2. Record the model and MCP configuration you intend to use.
-3. Create a benchmark experiment with the desired repetition count.
-4. Run the Plain Copilot case in a fresh controlled chat where applicable.
-5. Import or record the Plain Copilot evidence.
-6. Run the equivalent `#tokenOptimizer` case.
-7. Associate the optimizer run with the experiment, test case, and repetition.
-8. Record benchmark quality and productivity evidence.
-9. Repeat for all configured test cases and repetitions.
-10. Validate progress and review completion, controls, and evidence coverage.
-11. Export `benchmark-results.json`, `benchmark-summary.json`, `BENCHMARK.md`, and `RUNBOOK.md`.
-12. Export `SLT-REPORT.md`, `slt-summary.json`, and `slt-dashboard.html` for leadership review.
-
-## SLT Dashboard And Executive Report
-
-Phase 7 adds a presentation layer on top of the existing benchmark evidence. It does not change optimization behavior or benchmark methodology.
-
-The SLT view is organized around seven outcome questions:
-
-- context efficiency
-- AI avoidance
-- model efficiency
-- quality preservation
-- developer efficiency
-- scale
-- evidence strength
-
-Headline KPIs are derived from existing Phase 1-6 metrics and retain explicit evidence labels such as `ESTIMATED`, `DERIVED`, `MANUAL`, `PROJECTED`, or `UNAVAILABLE`.
-
-Commands:
+Leadership-facing commands:
 
 - `Token Optimizer: Show SLT Dashboard`
 - `Token Optimizer: Export SLT Report`
 
-Exported artifacts:
+The SLT dashboard/report summarizes context efficiency, LLM avoidance, model routing, quality preservation, productivity, optimizer overhead, scale projections, cost-scenario disclaimers, evidence coverage, variance/outliers, and confidence. Exported artifacts are `SLT-REPORT.md`, `slt-summary.json`, and `slt-dashboard.html`.
 
-- `SLT-REPORT.md`: executive markdown report
-- `slt-summary.json`: compact structured summary payload
-- `slt-dashboard.html`: self-contained local dashboard export
+Missing evidence must remain `UNAVAILABLE`, `N/A`, or `INSUFFICIENT_DATA`; it should not be converted to zero.
 
-Guardrails remain explicit:
+## Performance
 
-- Estimated context tokens are not GitHub Copilot billing tokens.
-- Actual Copilot billing savings remain `UNAVAILABLE` unless compatible evidence exists.
-- Team-scale values are projections based on user-supplied assumptions plus measured benchmark rates.
-- Task-time deltas are not equivalent to productive engineering hours saved.
+Optimizer latency is tracked at run and aggregate levels. The current smoke-test example recorded architecture optimizer overhead of 392 ms. After the second deterministic run, the two-run aggregate showed average latency of 845 ms and P95 latency of 1297 ms.
 
-Important distinctions:
+Those numbers came from only two smoke-test runs and are not statistically meaningful production performance claims.
 
-- `AUTHORITATIVE`: directly observed trustworthy runtime evidence.
-- `ESTIMATED`: optimizer or scenario estimate, not authoritative billing.
-- `DERIVED`: deterministic calculation from recorded evidence.
-- `PROJECTED`: scaled scenario output from measured benchmark evidence.
-- `MANUAL`: explicitly entered by a human reviewer.
-- `IMPORTED`: externally supplied benchmark record.
-- `UNAVAILABLE`: not observed or not safely inferable.
-- Metric quality: currently `ESTIMATED` for the pipeline's context-token calculations.
+## Optional Providers
 
-Example POC result from the project brief, not a guaranteed saving:
+The built-in optimizer is the default product path and works without external providers. Optional providers are not bundled in the VSIX and are not required.
 
-- Before: `63,800` estimated tokens
-- After: `4,099` estimated tokens
-- Avoided: `59,701` estimated tokens
-- Reduction: `93.6%`
+| Provider | Supported surface | Configuration key | Discovery / enablement | Expected executable | Fallback |
+| --- | --- | --- | --- | --- | --- |
+| Snip | Targeted context extraction adapter | `tokenOptimizer.integrations.snip` | Enable with `enabled: true`; explicit `command` is checked before PATH/probe behavior. | First element of `command`, or provider executable if discoverable through PATH. | Built-in context optimizer. |
+| Headroom | Context compression adapter | `tokenOptimizer.integrations.headroom` | Enable with `enabled: true`; explicit `command` is checked before PATH/probe behavior. | First element of `command`, or provider executable if discoverable through PATH. | Built-in context optimizer. |
+| RTK | Command/log/diff/structured/test-output reduction adapter | `tokenOptimizer.integrations.rtk` | Enable with `enabled: true`; terminal provider priority may select it. | First element of `command`, or `rtk` on PATH. | Built-in terminal output reducer. |
+| Caveman | Command/log/source-read output reduction adapter | `tokenOptimizer.integrations.caveman` | Enable with `enabled: true`; terminal provider priority may select it. | First element of `command`, or `caveman` on PATH. | Built-in terminal output reducer. |
+| Token Saver | Command/diff/test-output reduction adapter | `tokenOptimizer.integrations.tokenSaver` | Enable with `enabled: true`; terminal provider priority may select it. | First element of `command`, or `token-saver` on PATH. | Built-in terminal output reducer. |
 
-These are estimated context tokens handled by Token Optimizer, not authoritative GitHub Copilot billing or usage tokens.
+The current default pipeline creates these adapters, but it does not bundle verified vendor CLI contracts. Install each provider separately according to that provider's official documentation.
 
-Token Optimizer also records local metadata-only run metrics for reporting and later benchmark aggregation. Those metrics distinguish:
+## Security And Privacy
 
-- Authoritative optimizer decisions such as `llmRequired`, execution path, model tier, and platform recommendation.
-- Estimated context metrics such as `Context Before`, `Context After`, and `Estimated Tokens Avoided`.
-- Derived metrics such as reduction percentages and avoidance rates.
+Implemented and tested controls include workspace path validation, path traversal rejection, symlink escape rejection, sensitive file exclusion, `.env` protection, bounded deterministic script output, script timeouts, explicit built-in script registry, `execFile`-based approved process execution for known commands, terminal output bounding, provider timeout/output limits, metadata-only analytics, no source-code persistence, no prompt persistence, and no terminal-content persistence.
 
-The extension does not claim access to actual GitHub Copilot billing tokens, premium requests, or dollar savings.
+Workspace scripts are disabled by default (`scripts.allowWorkspaceScripts: false`). Deterministic execution applies only when a supported registered capability exists.
 
-### Baseline Comparison
-
-Phase 2 adds a controlled benchmark layer for comparing:
-
-- `PLAIN_COPILOT`: baseline runs imported from JSON because plain Copilot usage is not automatically intercepted here.
-- `TOKEN_OPTIMIZER`: benchmark runs that reference existing Phase 1 optimizer telemetry by `runId`.
-
-Pairing is based on benchmark metadata such as `testCaseId`, `promptHash`, `repetitionNumber`, and `repositoryCommitHash` when available.
-
-Pair status is:
-
-- `VALID` when comparable benchmark conditions match.
-- `PARTIAL` when no mismatch is known but an important condition such as model metadata is missing.
-- `INVALID` when important conditions such as prompt hash, commit, or model explicitly differ.
-
-Important limitation:
-
-- `Estimated Context Reduction` is an optimizer-side estimate derived from Token Optimizer context metrics.
-- `Actual Copilot Token Reduction` is not claimed unless imported baseline data includes actual token measurements.
-- Missing plain Copilot token data remains `UNAVAILABLE`; optimizer estimates are never substituted for it.
-
-### Quality Measurement
-
-Phase 3 adds deterministic/manual quality measurement on top of the existing benchmark model.
-
-Quality score:
-
-- `0.0` to `5.0`
-- `5.0` = fully correct and complete
-- `4.x` = correct with minor omissions
-- `3.x` = partially correct but usable
-- `0-2.x` = materially incomplete or incorrect
-
-Task success states:
-
-- `SUCCESS`
-- `PARTIAL`
-- `FAILURE`
-- `UNAVAILABLE`
-
-Quality evidence can be:
-
-- `MANUAL`
-- `IMPORTED`
-- `DERIVED`
-- `ESTIMATED`
-- `AUTHORITATIVE`
-- `UNAVAILABLE`
-
-Token Optimizer does not currently use an LLM to grade its own output. Quality scoring in this phase is deterministic and/or manual, which avoids circular self-evaluation.
-
-Quality dimensions are task-specific and reusable. Examples include:
-
-- Common: `correctness`, `completeness`, `relevance`, `unnecessaryInformation`
-- Debugging: `rootCauseCorrect`, `failingComponentIdentified`, `fixCorrect`, `requiredFilesIdentified`
-- Code Search: `expectedReferencesFound`, `falsePositiveCount`, `missedReferenceCount`
-- Documentation: `responsibilitiesCovered`, `interfacesCovered`, `dependenciesCovered`, `errorHandlingCovered`
-- Architecture: `majorComponentsIdentified`, `relationshipsCorrect`, `entryPointsIdentified`, `importantDependenciesIdentified`
-- Refactoring: `behaviorPreserved`, `duplicatedLogicIdentified`, `proposedChangeValid`, `testsConsidered`
-- Test/Terminal analysis: `failingTestsIdentified`, `failureReasonCorrect`, `relevantStackTraceUsed`
-
-Ground truth remains metadata-only and optional. Benchmark definitions may include identifiers such as:
-
-- required files
-- required symbols
-- expected root-cause IDs
-- expected deterministic capability/path
-
-Ground truth is used for:
-
-- `retrievalPrecision`
-- `retrievalRecall`
-- proxy-based `contextEfficiency`
-
-If the evidence is incomplete, these metrics remain `UNAVAILABLE` rather than being fabricated.
-
-Quality preservation guardrails are configurable and default to:
-
-- maximum average quality drop: `0.2`
-- maximum task-success drop: `5` percentage points
-- minimum retrieval recall: `85%`
-- minimum quality coverage: `50%`
-
-Guardrail output is:
-
-- `QUALITY_PRESERVED`
-- `QUALITY_DEGRADED`
-- `INSUFFICIENT_DATA`
-
-### Productivity Metrics
-
-Phase 4 extends the same benchmark and quality evidence model with developer-productivity metrics that remain deterministic, explainable, and privacy-safe.
-
-Recorded or derived metrics include:
-
-- `firstAttemptSuccess`
-- `interactionCount`
-- `extraInteractionCount` relative to the benchmark case's expected interaction count
-- `retryCount` and retry-rate deltas
-- `timeToFirstResultMs`
-- `timeToSuccessfulResultMs`
-- `deterministicCompletion`
-- `repositoryExplorationCount`
-- `fileSelectionRate`
-- `inspectionEfficiency`
-- `filesAvoided`
-
-Productivity comparison never overrides quality guardrails:
-
-- If quality is degraded, productivity status is treated as degraded.
-- If productivity evidence is incomplete, the status remains `INSUFFICIENT_DATA`.
-- Reduced interactions or retries do not claim developer hours saved. Any future time or cost projection must be presented as an explicit estimate, not as observed fact.
-
-## Commands
-
-Current contributed commands from `package.json`:
-
-- `Token Optimizer: Analyze Current Task`
-- `Token Optimizer: Show Decision`
-- `Token Optimizer: Show Context Analysis`
-- `Token Optimizer: Show Script Registry`
-- `Token Optimizer: Analyze Instructions`
-- `Token Optimizer: Show Lessons Learned`
-- `Token Optimizer: Reset Task Context`
-- `Token Optimizer: Show Optimization Status`
-- `Token Optimizer: Show Metrics Summary`
-- `Token Optimizer: Export Metrics`
-- `Token Optimizer: Import Benchmark Runs`
-- `Token Optimizer: Show Baseline Comparison`
-- `Token Optimizer: Record Benchmark Quality`
-- `Token Optimizer: Show Quality Summary`
-- `Token Optimizer: Show Productivity Summary`
-- `Token Optimizer: Export Benchmark`
-- `Token Optimizer: Show SLT Dashboard`
-- `Token Optimizer: Export SLT Report`
-- `Token Optimizer: Setup`
-- `Token Optimizer: Validate Setup`
-
-## Optional External Tools
-
-External tools are optional adapters. Token Optimizer works with zero external providers.
-
-| Provider | Capability | Required? | Fallback |
-| --- | --- | --- | --- |
-| Snip | Targeted context extraction | No | Built-in context optimizer |
-| Headroom | Context compression | No | Built-in context optimizer |
-| RTK | Command/log/diff/test-output reduction | No | Built-in terminal output reducer |
-| Caveman | Command/log/source-read reduction | No | Built-in terminal output reducer |
-| Token Saver | Command/diff/test-output reduction | No | Built-in terminal output reducer |
-
-### How Optional Providers Work
-
-```mermaid
-flowchart LR
-    I[Install approved optional tool]
-    I --> C[Configure executable command]
-    C --> E[Enable provider]
-    E --> S[Token Optimizer: Setup]
-    S --> V[Token Optimizer: Validate Setup]
-    V --> R[Provider READY]
-    R --> U[Optimizer selects it only when capability is needed]
-```
-
-Capability-based selection is:
-
-`task -> required capability -> configured providers -> compatible enabled provider -> safe built-in fallback`
-
-Important: the current repository includes adapter/config surfaces, but the default pipeline does not bundle verified vendor CLI contracts for these providers. If you only enable a provider and set a command, the built-in path still remains the authoritative fallback.
-
-When a compatible provider contract exists, resolution priority is:
-
-1. Explicit `tokenOptimizer.integrations.<provider>.command`
-2. Executable name discovered through `PATH`
-3. Safe optional fallback status such as `OPTIONAL_MISSING` or `DISABLED`
-
-Provider-specific notes and examples are in [docs/OPTIONAL_TOOLS.md](docs/OPTIONAL_TOOLS.md).
-
-## Configuration
-
-The extension reads `tokenOptimizer.*` settings from VS Code configuration, then applies optional repository overrides from `.token-optimizer/policy.json`.
-
-Precedence:
-
-1. VS Code `tokenOptimizer` settings are loaded.
-2. If present, `.token-optimizer/policy.json` is applied on top.
-
-Current repository policy path:
+## Project Structure
 
 ```text
-.token-optimizer/policy.json
+.token-optimizer/
+  policy.json
+docs/
+  setup, architecture, benchmark, optional-tool, and readiness notes
+src/
+  analytics/      local metrics, benchmark evidence, exports, projections
+  benchmark/      benchmark manifest and quality contracts
+  classifier/     task classification
+  config/         defaults, VS Code settings loading, repository policy
+  context/        token estimation and context selection/reduction
+  dashboard/      text, HTML, and SLT dashboard renderers
+  decision/       deterministic-first decision engine
+  integrations/   Snip, Headroom, and platform recommendation adapters
+  lessons/        lessons-learned recommendations
+  mcp/            MCP requirement detection and selection
+  models/         model-tier recommendation
+  pipeline/       end-to-end optimization orchestration
+  scripts/        deterministic script registry and executor
+  sessions/       task/session boundary metadata
+  terminal/       terminal-output reduction and optional providers
+  utils/          shared utilities
+tests/
+  node:test coverage for the modules above
 ```
 
-Current repository policy schema requires:
-
-- `version: 1`
-- optional `description`
-- optional `config`
-
-Safe VS Code settings example:
-
-```json
-{
-  "tokenOptimizer.analytics": {
-    "enabled": true,
-    "collectLocalMetrics": true,
-    "retainDays": 14,
-    "localStorageEnabled": true,
-    "maximumEvents": 500,
-    "sourceContentStorage": false
-  },
-  "tokenOptimizer.integrations": {
-    "snip": {
-      "enabled": false,
-      "timeoutMs": 1000,
-      "maxOutputSize": 8192
-    },
-    "headroom": {
-      "enabled": false,
-      "timeoutMs": 1000,
-      "maxOutputSize": 8192
-    },
-    "rtk": {
-      "enabled": false,
-      "timeoutMs": 1000,
-      "maxOutputSize": 8192
-    },
-    "caveman": {
-      "enabled": false,
-      "timeoutMs": 1000,
-      "maxOutputSize": 8192
-    },
-    "tokenSaver": {
-      "enabled": false,
-      "timeoutMs": 1000,
-      "maxOutputSize": 8192
-    }
-  }
-}
-```
-
-Safe repository policy example:
-
-```json
-{
-  "version": 1,
-  "description": "Shareable repository defaults for deterministic-first token optimization.",
-  "config": {
-    "optimizer": {
-      "mode": "recommendation",
-      "enforceSupportedCapabilitiesOnly": true
-    },
-    "mcpOptimization": {
-      "maximumRecommendedMCPs": 2
-    },
-    "analytics": {
-      "sourceContentStorage": false
-    }
-  }
-}
-```
-
-## Security
-
-- Workspace-bound file access is enforced for deterministic file/script operations.
-- Path normalization and validation are used before workspace file access.
-- Sensitive directories such as `.git`, `node_modules`, and `dist` are excluded from built-in directory traversal.
-- `.env` handling is tested and sensitive values are filtered from deterministic outputs.
-- Deterministic execution uses a registered script registry rather than arbitrary shell execution.
-- External commands use `execFile` with `shell: false`.
-- Output is bounded with max-output limits.
-- External commands use timeouts.
-- Analytics are metadata-only by default.
-- Optional tools are not bundled into the VSIX.
-
-## Privacy
-
-When analytics are enabled, stored events include metadata such as task type, complexity, execution path, model tier, provider names, MCP recommendations, duration, success, and estimated before/after metrics.
-
-By default, the project does not persist source contents, prompt text, terminal output, or terminal stderr in analytics storage.
-
-## Troubleshooting
-
-`code: command not found`
-
-- Install the VS Code shell command from the Command Palette with `Shell Command: Install 'code' command in PATH`.
-
-VSIX incompatible with VS Code
-
-- Check your VS Code version against `engines.vscode: ^1.95.0`.
-
-Token Optimizer not visible in Copilot
-
-- Confirm the extension is installed.
-- Confirm VS Code restarted fully.
-- Confirm GitHub Copilot sign-in is active.
-- Confirm Agent mode is selected.
-- Confirm `#tokenOptimizer` is available.
-- Check Running Extensions if activation is unclear.
-
-Optional provider disabled
-
-- Run `Token Optimizer: Setup` and `Token Optimizer: Validate Setup`.
-- Check `tokenOptimizer.integrations.<provider>.enabled`.
-
-External tool not detected
-
-- Check the provider `command` array.
-- The executable must be a single token.
-- If you provide an explicit path, that path must exist.
-- Validation can still report optional/not configured if no verified CLI contract is wired into the extension.
-
-Context Before equals prompt size
-
-- That usually means repository discovery did not add meaningful file context.
-- Confirm a workspace is open.
-- Confirm the task text is repository-specific enough to trigger file discovery.
-- Try `Token Optimizer: Analyze Current Task` with an active file or selection.
-
-Webview / Copilot UI issue
-
-- Reload the VS Code window.
-- Restart VS Code fully.
-- Check `Help -> Toggle Developer Tools` for extension activation errors.
-
-## Development
-
-Current layout:
-
-- `src/classifier`: task classification.
-- `src/decision`: deterministic-first decisions.
-- `src/scripts`: built-in script registry and secure execution.
-- `src/context`: context estimation and reduction.
-- `src/models`: model routing.
-- `src/mcp`: MCP requirement detection and recommendation.
-- `src/sessions`: task/session boundary handling.
-- `src/instructions`: instruction analysis and cleanup.
-- `src/terminal`: terminal output reduction and command-output providers.
-- `src/integrations`: context-provider adapters and platform routing.
-- `src/analytics`: local metadata analytics.
-- `src/lessons`: lessons learned recommendations.
-- `src/dashboard`: text dashboard rendering.
-- `src/config`: VS Code and repository policy configuration.
-- `tests`: Node test suite compiled to `dist/tests`.
-
-## Release Process
-
-1. `npm install`
-2. `npm run build`
-3. `npm run test`
-4. Skip lint unless a lint script is added; none is configured now.
-5. `npx vsce package --no-dependencies`
-6. Inspect the VSIX size and contents.
-7. Install locally with `code --install-extension ./token-optimizer-0.1.0.vsix --force`
-8. Smoke test `#tokenOptimizer` in Copilot Chat.
-9. Pilot internally.
-10. Tag and release through your normal process.
-
-The repository does not publish automatically.
-
-## Team Distribution
-
-Internal distribution options:
-
-- Share the VSIX directly.
-- Publish it to an internal artifact repository.
-- Use private or enterprise extension distribution if your organization supports it.
+More architecture detail is in [docs/architecture.md](docs/architecture.md). Setup notes are in [docs/SETUP.md](docs/SETUP.md), benchmark notes in [docs/benchmark.md](docs/benchmark.md), optional-provider notes in [docs/OPTIONAL_TOOLS.md](docs/OPTIONAL_TOOLS.md), and readiness notes in [docs/production-readiness.md](docs/production-readiness.md).
 
 ## Limitations
 
-- Metrics are estimated context tokens, not billing tokens.
-- External tools are optional.
-- The extension does not transparently intercept every Copilot request.
-- `#tokenOptimizer` is the explicit invocation path with the clearest behavior.
-- Automatic tool selection depends on Copilot Agent behavior and public VS Code APIs.
+1. Estimated context tokens are not actual Copilot billing tokens.
+2. Token Optimizer does not transparently intercept all Copilot requests.
+3. Plain Copilot baseline evidence may require manual/imported recording depending on available APIs.
+4. Actual Copilot cost savings cannot be claimed from context estimates.
+5. Smoke-test results are not benchmark averages.
+6. Scale projections depend on assumptions.
+7. Optional external providers are not bundled.
+8. Repository/context quality depends on task classification and discovery quality.
+9. Deterministic execution applies only when a supported capability exists.
+10. Model tiers are recommendations; unsupported Copilot controls are reported as recommendations or diagnostics.
