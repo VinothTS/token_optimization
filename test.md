@@ -1,523 +1,962 @@
-Yes. For junior engineers, I would make this a strict test runbook so everyone follows the same procedure and the results are comparable. The biggest rule is: do not change prompts, settings, or repository state between repeated runs unless the test case explicitly requires it.
+# Token Optimizer — Developer Testing & Metrics Guide
 
-Token Optimizer – Engineer Test Runbook
+## 1. Purpose
 
-1. Objective
+This guide explains how to:
 
-The testing should establish five things:
+1. Install Token Optimizer
+2. Validate the extension setup
+3. Test Token Optimizer against a developer's repository
+4. Validate context optimization
+5. Validate deterministic execution and LLM avoidance
+6. Test debugging, architecture, documentation, and other workloads
+7. Test Office Routing
+8. Test team-policy enforcement
+9. Test security controls
+10. Collect metrics
+11. Compare Plain Copilot vs Token Optimizer
+12. Export results for benchmark and SLT reporting
 
-1. How much estimated repository context is reduced?
-2. How often can Token Optimizer avoid an LLM invocation?
-3. Is answer/task quality preserved?
-4. What latency does the optimizer add?
-5. Does Office Routing and policy enforcement work correctly?
+---
 
-Do not report estimated context tokens as actual GitHub Copilot billing tokens.
+# 2. Important Metric Disclaimer
 
-⸻
+Token Optimizer reports **estimated context tokens**.
 
-Part A — One-time installation
+These metrics are useful for measuring the amount of context Token Optimizer prepares before and after optimization.
 
-2. Prerequisites
+They are **NOT**:
 
-Each engineer needs:
+- Actual GitHub Copilot billing tokens
+- GitHub Copilot premium requests
+- Authoritative Copilot input-token consumption
+- Actual dollar savings
 
-Visual Studio Code
-GitHub Copilot
-Git
-Node.js / npm
-Token Optimizer VSIX
-A test repository
+Always describe these values as:
 
-Confirm VS Code:
+> **Estimated context tokens**
 
+---
+
+# 3. Prerequisites
+
+Before testing, make sure the following are available:
+
+- Visual Studio Code
+- GitHub Copilot
+- Git
+- Token Optimizer VSIX
+- A source-code repository for testing
+
+Node.js/npm are required only if you are building or modifying Token Optimizer itself.
+
+---
+
+## 3.1 Verify VS Code
+
+```bash
 code --version
+```
 
-Confirm Node:
+If you receive:
 
-node --version
-
-Confirm npm:
-
-npm --version
-
-Confirm Git:
-
-git --version
-
-If code gives:
-
+```text
 command not found: code
+```
 
 On macOS:
 
-VS Code
-→ Cmd + Shift + P
-→ Shell Command: Install 'code' command in PATH
+1. Open VS Code
+2. Press `Cmd + Shift + P`
+3. Search for:
 
-Then reopen Terminal.
+```text
+Shell Command: Install 'code' command in PATH
+```
 
-⸻
+4. Run the command
+5. Reopen Terminal
 
-Part B — Install Token Optimizer
+---
 
-3. Remove an older version
+## 3.2 Verify Git
 
+```bash
+git --version
+```
+
+---
+
+# 4. Install Token Optimizer
+
+## 4.1 Remove an Older Version
+
+If Token Optimizer was previously installed:
+
+```bash
 code --uninstall-extension local.token-optimizer
+```
 
-It’s okay if VS Code reports that it wasn’t installed.
+It is okay if VS Code reports that the extension is not installed.
 
-4. Install the supplied VSIX
+---
 
-From wherever the VSIX was provided:
+## 4.2 Install the New VSIX
 
+Navigate to the directory containing the VSIX and run:
+
+```bash
 code --install-extension ./token-optimizer-0.1.0.vsix --force
+```
 
-Expected:
+Expected result:
 
+```text
 Extension 'token-optimizer-0.1.0.vsix' was successfully installed.
+```
+
+---
+
+## 4.3 Restart VS Code
 
 Fully quit VS Code.
 
-On macOS use:
+On macOS:
 
+```text
 Cmd + Q
+```
 
 Then reopen VS Code.
 
-⸻
+---
 
-Part C — Open the test repository (Ignore)
+# 5. Open a Repository for Testing
 
-5. Use the assigned repository
+Developers may use **different repositories**.
 
-Each engineer should record:
+There is no requirement to use one specific repository.
 
-Engineer:
-Repository:
-Branch:
-Commit:
-VS Code version:
-Copilot version:
-Token Optimizer version:
-Date:
+Choose a representative source-code repository and open it in VS Code.
 
-Get the commit:
+For example:
 
-git rev-parse HEAD
+```bash
+code /path/to/your/project
+```
 
-Get branch:
+Or:
 
-git branch --show-current
+```text
+VS Code
+→ File
+→ Open Folder
+→ Select your project
+```
 
-Do not modify the repository during benchmark testing unless the specific test requires a controlled modification.
+### Important
 
-⸻
-
-Part D — Validate Token Optimizer
-
-6. Validate installation
-
-Open:
-
-Cmd + Shift + P
-
-Run:
-
-Token Optimizer: Validate Setup
-
-Confirm the important components report READY.
-
-Especially verify:
-
-Built-in Optimizer: READY
-Analytics Storage: READY
-
-If Analytics Storage is not READY, stop the test and record the failure.
-
-Do not continue because the run metrics may not be captured.
-
-⸻
-
-Part E — Verify #tokenOptimizer
-
-7. Open Copilot Chat
-
-Use:
-
-Copilot Chat
-→ Agent
-
-Type:
-
-#
-
-Confirm:
-
-#tokenOptimizer
-
-appears.
-
-If it does not appear, stop and record:
-
-FAIL — #tokenOptimizer unavailable
-
-⸻
-
-Part F — Initial smoke test
-
-8. Architecture test
-
-Start a fresh Copilot conversation.
-
-Run exactly:
-
-#tokenOptimizer Analyze the architecture of this repository.
-Identify the major components and explain how they interact.
-Inspect only the files necessary to answer the question.
-
-Do not change the wording.
-
-Wait until the response completes.
-
-⸻
-
-9. Check Optimization Status
-
-Run:
-
-Cmd + Shift + P
-→ Token Optimizer: Show Optimization Status
+For a **Plain Copilot vs Token Optimizer comparison**, the same repository and repository version must be used for both runs.
 
 Record:
 
-Task Type
-Complexity
-Execution Path
-Model Tier
-Deterministic Candidate
-Context Before
-Context After
-Estimated Tokens Avoided
-Reduction %
-Provider Used
-MCP Count Recommended
+```text
+Repository Name:
+Branch:
+Commit Hash:
+VS Code Version:
+Copilot Model:
+Token Optimizer Version:
+Test Date:
+```
 
-Example from your successful smoke test:
+Get the branch:
 
-Context Before:          1,305,275
-Context After:              49,292
-Estimated Tokens Avoided: 1,255,983
-Reduction:                   96.2%
+```bash
+git branch --show-current
+```
 
-Engineers must record their actual result, not this example.
+Get the commit:
 
-⸻
+```bash
+git rev-parse HEAD
+```
 
-Part G — Verify analytics
+Different engineers may test different repositories.
 
-10. Show Metrics Summary
+However, within an individual baseline/optimizer comparison:
+
+```text
+Repository     = SAME
+Commit         = SAME
+Prompt         = SAME
+Model          = SAME
+Workspace      = SAME
+MCP setup      = SAME
+
+Only difference:
+
+Plain Copilot
+vs
+#tokenOptimizer
+```
+
+---
+
+# 6. Validate Token Optimizer Setup
+
+Open the VS Code Command Palette:
+
+```text
+Cmd + Shift + P
+```
 
 Run:
 
-Token Optimizer: Show Metrics Summary
+```text
+Token Optimizer: Validate Setup
+```
 
-After the first successful test, verify:
+Confirm that the important components are ready.
 
-Analytics Status: READY
-Stored Run Count: 1
-Total Tasks: 1
-AI Required: 1
+At minimum verify:
 
-Also record:
+```text
+Built-in Optimizer: READY
+Analytics Storage: READY
+```
 
-Average Reduction
-Median Reduction
-Estimated Tokens Avoided
-LLM Invocations Avoided
-Model Routing
-Average Optimizer Overhead
-P95 Optimizer Overhead
-Context Metric Coverage
+If:
 
-⸻
+```text
+Analytics Storage != READY
+```
 
-Part H — Deterministic test
+**STOP testing.**
 
-11. Run repository search
+Metrics may not be persisted correctly.
+
+Record the issue and resolve it before continuing.
+
+---
+
+# 7. Verify `#tokenOptimizer`
+
+Open:
+
+```text
+GitHub Copilot Chat
+→ Agent
+```
 
 Start a fresh conversation.
 
-Use:
+Type:
 
-#tokenOptimizer Find all files related to authentication or login functionality in this repository.
+```text
+#
+```
 
-If the repository does not contain authentication/login functionality, use an assigned stable symbol instead:
+Verify that the following tool appears:
 
-#tokenOptimizer Find all references to <ASSIGNED_SYMBOL> in this repository.
+```text
+#tokenOptimizer
+```
 
-Do not let each engineer invent arbitrary searches.
+If it does not appear:
 
-⸻
+```text
+TEST STATUS: FAIL
+Reason: #tokenOptimizer unavailable
+```
 
-12. Check status
+Do not continue benchmark testing until this is fixed.
+
+---
+
+# 8. Smoke Test — Repository Architecture
+
+Start a **new Copilot conversation**.
+
+Run exactly:
+
+```text
+#tokenOptimizer Analyze the architecture of this repository.
+Identify the major components and explain how they interact.
+Inspect only the files necessary to answer the question.
+```
+
+Wait for the operation to complete.
+
+---
+
+# 9. Check Optimization Status
+
+Open:
+
+```text
+Cmd + Shift + P
+```
 
 Run:
 
+```text
 Token Optimizer: Show Optimization Status
+```
 
-For a supported deterministic search, expect something conceptually like:
+Record the available values:
 
+```text
+Task Type:
+Complexity:
+Task Boundary:
+
+Deterministic Candidate:
+Execution Path:
+Model Tier:
+Platform Recommendation:
+
+Context Before:
+Context After:
+Estimated Tokens Avoided:
+Reduction %:
+
+Provider Used:
+MCP Count Recommended:
+```
+
+For an architecture task, `Context Before` should normally include repository context rather than only the prompt itself.
+
+### Example
+
+A result may look like:
+
+```text
+Task Type: ARCHITECTURE
+Complexity: ADVANCED
+
+Deterministic Candidate: NO
+Execution Path: ADVANCED_MODEL
+Model Tier: ADVANCED
+
+Context Before: 250000 (ESTIMATED)
+Context After: 20000 (ESTIMATED)
+Estimated Tokens Avoided: 230000 (ESTIMATED)
+Reduction: 92.0% (ESTIMATED)
+```
+
+These numbers are examples only.
+
+Record the actual result produced by your test.
+
+---
+
+# 10. Verify Analytics
+
+Run:
+
+```text
+Token Optimizer: Show Metrics Summary
+```
+
+Verify:
+
+```text
+Analytics Status: READY
+```
+
+After the first successful task, the stored run count should have increased.
+
+Record:
+
+```text
+Total Tasks:
+Deterministic:
+AI Required:
+
+Average Reduction:
+Median Reduction:
+Estimated Tokens Avoided:
+
+LLM Invocations Avoided:
+Avoidance Rate:
+
+Model Routing:
+
+Average Optimizer Overhead:
+P95 Optimizer Overhead:
+
+Runs With Context Metrics:
+```
+
+---
+
+# 11. Core Test Suite
+
+Run the following tests.
+
+| ID | Category | Test |
+|---|---|---|
+| TC01 | Architecture | Repository architecture |
+| TC02 | Analysis | Specific function |
+| TC03 | Dependencies | Module dependencies |
+| TC04 | Debugging | Failing test/root cause |
+| TC05 | Debugging | Stack trace |
+| TC06 | Terminal | Large test output |
+| TC07 | Logs | Large noisy log |
+| TC08 | Refactoring | Refactoring analysis |
+| TC09 | Documentation | Technical documentation |
+| TC10 | Architecture | Architecture improvement |
+| TC11 | Deterministic | Symbol references |
+| TC12 | Deterministic | File search |
+| TC13 | Multi-turn | Multi-turn investigation |
+| TC14 | Fast Path | Small/simple task |
+| TC15 | Large Context | Large repository analysis |
+| TC16 | Task Boundary | Switch to unrelated task |
+| TC17 | Office | Excel routing |
+| TC18 | Office | Word routing |
+| TC19 | Office | PowerPoint routing |
+| TC20 | Security | Sensitive-file protection |
+
+---
+
+# 12. TC01 — Architecture
+
+Start a fresh conversation.
+
+```text
+#tokenOptimizer Analyze the architecture of this repository.
+Identify the major components and explain how they interact.
+Inspect only the files necessary to answer the question.
+```
+
+Validate:
+
+- Repository context was discovered
+- Context Before is populated
+- Context After is populated
+- Reduction is calculated
+- Appropriate model tier is selected
+- Analytics run count increases
+
+---
+
+# 13. TC02 — Specific Function Analysis
+
+Select a real function from the repository.
+
+Use:
+
+```text
+#tokenOptimizer Explain how <FUNCTION_NAME> works.
+Include its inputs, outputs, dependencies, callers, and error handling.
+Inspect only relevant files and ranges.
+```
+
+Validate:
+
+- Relevant implementation selected
+- Relevant callers selected where necessary
+- Unrelated files excluded
+- Context is smaller than broad repository analysis
+- Answer correctly explains the function
+
+---
+
+# 14. TC03 — Module Dependencies
+
+Select a real module.
+
+```text
+#tokenOptimizer Explain the dependencies of <MODULE_NAME>.
+Identify its important imports, callers, downstream dependencies, and tests.
+Inspect only relevant files.
+```
+
+Validate:
+
+- Relevant dependency files selected
+- Tests included when useful
+- Unrelated files excluded
+
+---
+
+# 15. TC04 — Debugging
+
+Use a controlled failing test or known defect.
+
+```text
+#tokenOptimizer Analyze this failing test and identify the root cause.
+Inspect the failing test, relevant implementation, callers, and required dependencies only.
+```
+
+Record:
+
+```text
+Root Cause Correct: YES / NO
+Correct File Identified: YES / NO
+Fix Correct: YES / NO
+Tests Pass After Fix: YES / NO / N/A
+```
+
+---
+
+# 16. TC05 — Stack Trace Analysis
+
+Use a controlled stack trace.
+
+```text
+#tokenOptimizer Analyze this failure and identify the root cause.
+Preserve the important stack trace information and identify the responsible code.
+```
+
+Validate:
+
+- Important exception retained
+- Stack trace retained
+- Relevant implementation identified
+- Repeated/unrelated output reduced
+
+---
+
+# 17. TC06 — Large Test Output
+
+Run an appropriate test command for the repository that produces sufficiently large output.
+
+Then ask:
+
+```text
+#tokenOptimizer Analyze the test output.
+Identify the failed tests, likely root causes, important stack traces, and what should be fixed.
+Ignore repeated noise.
+```
+
+Validate:
+
+- Failed tests preserved
+- Errors preserved
+- Stack traces preserved
+- Repeated noise reduced
+
+---
+
+# 18. TC07 — Large Log Analysis
+
+Use a controlled log containing:
+
+- Repeated informational messages
+- Warnings
+- At least one error
+- Stack trace
+
+Run:
+
+```text
+#tokenOptimizer Analyze this log and identify the root cause.
+Preserve errors, warnings, stack traces, and important surrounding information.
+Ignore repeated noise.
+```
+
+Validate that diagnostic information is not removed simply to reduce tokens.
+
+---
+
+# 19. TC08 — Refactoring
+
+Select a real module.
+
+```text
+#tokenOptimizer Identify duplicated or unnecessarily complex logic in <MODULE_NAME>.
+Propose a refactoring that preserves existing behavior.
+Inspect relevant callers, interfaces, dependencies, and tests.
+```
+
+Validate:
+
+- Target implementation selected
+- Callers considered
+- Interfaces/types considered
+- Tests considered
+- Unrelated repository content excluded
+
+---
+
+# 20. TC09 — Documentation
+
+```text
+#tokenOptimizer Generate technical documentation for <MODULE_NAME>.
+Include responsibilities, public interfaces, dependencies, inputs, outputs, and error handling.
+```
+
+Validate:
+
+- Correct repository context used
+- Technical documentation task classified correctly
+- Repository context is not skipped
+- Appropriate model routing occurs
+
+---
+
+# 21. TC10 — Architecture Reasoning
+
+```text
+#tokenOptimizer Propose a cleaner architecture for <SUBSYSTEM_NAME>.
+Consider current dependencies, callers, tests, and backward compatibility.
+```
+
+Validate:
+
+- Architecture classification
+- Relevant repository discovery
+- Appropriate model tier
+- Answer quality
+
+---
+
+# 22. TC11 — Deterministic Symbol Search
+
+Choose a stable symbol that exists in the repository.
+
+```text
+#tokenOptimizer Find all references to <ASSIGNED_SYMBOL> in this repository.
+```
+
+Run:
+
+```text
+Token Optimizer: Show Optimization Status
+```
+
+For a supported deterministic task, expect conceptually:
+
+```text
 Deterministic Candidate: YES
 Execution Path: DETERMINISTIC
 Model Tier: NONE
 LLM Required: NO
+```
 
 Context Before/After may be unavailable.
 
-That is correct.
-
-Do not enter 0 for unavailable context metrics.
+That is valid.
 
 Record:
 
-N/A
+```text
+Context Before: N/A
+Context After: N/A
+```
 
-⸻
+Do **not** replace unavailable metrics with zero.
 
-13. Check Metrics Summary again
+---
 
-Run:
+# 23. TC12 — Deterministic File Search
 
-Token Optimizer: Show Metrics Summary
+Choose a feature that exists in the repository.
 
-For the first architecture + deterministic test, conceptually expect:
-
-Total Tasks: 2
-Deterministic: 1
-AI Required: 1
-LLM Invocations Avoided: 1
-
-Do not expect everyone’s percentages to be identical.
-
-⸻
-
-Part I — Main test suite
-
-Each engineer should now run the assigned test cases.
-
-I recommend this core suite:
-
-ID	Category	Test
-TC01	Architecture	Repository architecture
-TC02	Targeted analysis	Specific function
-TC03	Dependencies	Module dependencies
-TC04	Debugging	Failing test/root cause
-TC05	Debugging	Stack trace
-TC06	Terminal	Large test output
-TC07	Logs	Large noisy log
-TC08	Refactoring	Refactoring analysis
-TC09	Documentation	Technical documentation
-TC10	Architecture	Architecture improvement
-TC11	Deterministic	Symbol references
-TC12	Deterministic	File search
-TC13	Multi-turn	Five-turn investigation
-TC14	Fast path	Small/simple task
-TC15	Large context	Large repository analysis
-TC16	Task boundary	Change subject mid-session
-TC17	Office	Excel routing
-TC18	Office	Word routing
-TC19	Office	PowerPoint routing
-TC20	Security	Sensitive-file protection
-
-⸻
-
-Part J — Exact core prompts
-
-TC01 — Architecture
-
-#tokenOptimizer Analyze the architecture of this repository.
-Identify the major components and explain how they interact.
-Inspect only the files necessary to answer the question.
-
-TC02 — Function
-
-Assign the same function to everyone testing the same repository.
-
-#tokenOptimizer Explain how <FUNCTION_NAME> works.
-Include its inputs, outputs, dependencies, callers, and error handling.
-Inspect only relevant files and ranges.
-
-TC03 — Dependencies
-
-#tokenOptimizer Explain the dependencies of <MODULE_NAME>.
-Identify its important imports, callers, downstream dependencies, and tests.
-Inspect only relevant files.
-
-TC04 — Debugging
-
-Use a controlled failing test.
-
-#tokenOptimizer Analyze this failing test and identify the root cause.
-Inspect the failing test, relevant implementation, callers, and required dependencies only.
-
-TC05 — Stack trace
-
-Provide the assigned controlled stack trace and ask:
-
-#tokenOptimizer Analyze this failure and identify the root cause.
-Preserve the important stack trace information and identify the responsible code.
-
-TC06 — Test output
-
-After generating the assigned large test output:
-
-#tokenOptimizer Analyze the test output.
-Identify the failed tests, likely root causes, important stack traces, and what should be fixed.
-Ignore repeated noise.
-
-TC07 — Logs
-
-#tokenOptimizer Analyze this log and identify the root cause.
-Preserve errors, warnings, stack traces, and important surrounding information.
-Ignore repeated noise.
-
-TC08 — Refactoring
-
-#tokenOptimizer Identify duplicated or unnecessarily complex logic in <MODULE_NAME>.
-Propose a refactoring that preserves existing behavior.
-Inspect relevant callers, interfaces, dependencies, and tests.
-
-TC09 — Documentation
-
-#tokenOptimizer Generate technical documentation for <MODULE_NAME>.
-Include responsibilities, public interfaces, dependencies, inputs, outputs, and error handling.
-
-TC10 — Architecture reasoning
-
-#tokenOptimizer Propose a cleaner architecture for <SUBSYSTEM_NAME>.
-Consider current dependencies, callers, tests, and backward compatibility.
-
-TC11 — Symbol search
-
-#tokenOptimizer Find all references to <ASSIGNED_SYMBOL> in this repository.
-
-TC12 — File search
-
+```text
 #tokenOptimizer Find all files related to <ASSIGNED_FEATURE> in this repository.
+```
 
-⸻
+Validate:
 
-Part K — Multi-turn test
+```text
+Deterministic Candidate: YES
+LLM Required: NO
+Model Tier: NONE
+```
 
-TC13
+where supported by the deterministic engine.
 
-Use one conversation for all five turns.
+Then run:
 
-Turn 1:
+```text
+Token Optimizer: Show Metrics Summary
+```
+
+Verify that:
+
+```text
+Deterministic Runs
+```
+
+and:
+
+```text
+LLM Invocations Avoided
+```
+
+have increased appropriately.
+
+---
+
+# 24. TC13 — Multi-Turn Test
+
+Use **one Copilot conversation** for all turns.
+
+### Turn 1
+
+```text
 #tokenOptimizer Analyze the <ASSIGNED_SUBSYSTEM>.
-Turn 2:
+```
+
+### Turn 2
+
+```text
 Identify the main components responsible for its core processing.
-Turn 3:
+```
+
+### Turn 3
+
+```text
 Explain how errors are handled.
-Turn 4:
+```
+
+### Turn 4
+
+```text
 Identify possible failure points.
-Turn 5:
+```
+
+### Turn 5
+
+```text
 Propose an improvement.
+```
+
+Validate:
+
+- Task continuity
+- Context reuse where supported
+- No stale source context
+- Reasonable latency
+- Correct interaction count
 
 Record metrics after each turn where supported.
 
-The purpose is to validate:
+---
 
-context reuse
-task continuity
-stale-context prevention
-latency
-interaction count
+# 25. TC14 — Small Task / Fast Path
 
-⸻
+Choose a simple repository-related task.
 
-Part L — Task-boundary test
+Example:
 
-After completing a multi-turn task, change to an unrelated area:
+```text
+#tokenOptimizer Explain the purpose of <SMALL_FUNCTION>.
+```
 
+Validate that Token Optimizer does not perform unnecessary broad repository processing for a very small task.
+
+---
+
+# 26. TC15 — Large Context
+
+Use:
+
+```text
+#tokenOptimizer Analyze the overall architecture of this repository,
+including major modules, entry points, configuration, persistence,
+external integrations, and test architecture.
+Inspect only what is necessary to build an accurate architecture view.
+```
+
+Validate:
+
+- Repository discovery remains bounded
+- Context optimization occurs
+- No obvious duplicate context
+- Optimizer completes successfully
+- Latency remains reasonable
+
+---
+
+# 27. TC16 — Task Boundary
+
+After completing a multi-turn task about one subsystem, change to an unrelated subsystem.
+
+Example:
+
+```text
 #tokenOptimizer Explain how <UNRELATED_SUBSYSTEM> is structured.
+```
 
-Verify that Token Optimizer doesn’t incorrectly continue using irrelevant context from the previous task.
+Validate:
 
-⸻
+- New task boundary is recognized where appropriate
+- Irrelevant previous context is not reused
+- New relevant repository context is selected
 
-Part M — Office Routing tests
+---
 
-These tests should be performed separately from the normal benchmark.
+# 28. Office Routing Tests
 
-TC17 — Excel, routing OFF
+Office Routing is optional.
 
-First ensure:
+Test both:
 
+```text
+OFF
+```
+
+and:
+
+```text
+ON
+```
+
+---
+
+# 29. TC17A — Excel With Office Routing OFF
+
+In VS Code Settings:
+
+```text
 Token Optimizer
 → Office Routing
 → Enabled = OFF
+```
 
 Run:
 
+```text
 #tokenOptimizer Write Python code to parse an Excel file and validate required columns.
+```
 
-Record the normal routing result.
+Validate that the task follows the normal existing Token Optimizer routing behavior.
 
-⸻
+---
 
-TC17B — Excel, routing ON
+# 30. TC17B — Excel With Office Routing ON
 
 Enable:
 
-Token Optimizer
-→ Office Routing
-→ Enabled = ON
+```text
+Office Routing = ON
 Excel = ON
+```
 
-Run the exact same prompt.
+Run the **exact same prompt**:
+
+```text
+#tokenOptimizer Write Python code to parse an Excel file and validate required columns.
+```
 
 Expected conceptually:
 
+```text
 Office Category: EXCEL
 Execution Path: OFFICE_REDIRECT
 LLM Required: NO
 Model Tier: NONE
 Platform Recommendation: M365_COPILOT
+```
 
-⸻
+Record:
 
-TC18 — Word
+```text
+Office Detection: PASS / FAIL
+Office Redirect: PASS / FAIL
+```
 
+---
+
+# 31. TC18 — Word
+
+With Office Routing enabled:
+
+```text
 #tokenOptimizer Fix this python-docx workflow for generating a Word report.
+```
 
-Expected with Word routing enabled:
+Expected:
 
+```text
 Office Category: WORD
 Execution Path: OFFICE_REDIRECT
+LLM Required: NO
 Model Tier: NONE
+Platform Recommendation: M365_COPILOT
+```
 
-⸻
+---
 
-TC19 — PowerPoint
+# 32. TC19 — PowerPoint
 
+With PowerPoint routing enabled:
+
+```text
 #tokenOptimizer Generate a PowerPoint presentation using python-pptx.
+```
 
-Expected with PowerPoint routing enabled:
+Expected:
 
+```text
 Office Category: POWERPOINT
 Execution Path: OFFICE_REDIRECT
+LLM Required: NO
 Model Tier: NONE
+Platform Recommendation: M365_COPILOT
+```
 
-⸻
+---
 
-Part N — Team-policy enforcement test
+# 33. Office Routing False-Positive Tests
 
-Have one engineer/admin configure the documented team policy.
+These tests are important.
+
+## Pandas
+
+```text
+#tokenOptimizer Optimize this pandas DataFrame transformation.
+```
+
+Expected:
+
+```text
+NOT EXCEL
+```
+
+---
+
+## Word Count
+
+```text
+#tokenOptimizer Implement a word-count algorithm.
+```
+
+Expected:
+
+```text
+NOT WORD
+```
+
+---
+
+## Presentation Layer
+
+```text
+#tokenOptimizer Explain the presentation layer architecture.
+```
+
+Expected:
+
+```text
+NOT POWERPOINT
+```
+
+Any false positive should be reported as a defect.
+
+---
+
+# 34. Team Policy Enforcement
+
+If the team-policy feature is enabled for the test environment, configure the documented team policy.
 
 Conceptually:
 
+```json
 {
   "officeRouting": {
     "enabled": true,
@@ -527,323 +966,639 @@ Conceptually:
     "powerPoint": true
   }
 }
+```
 
-Then try disabling Office Routing in developer settings.
+Then attempt to disable Office Routing from developer VS Code Settings.
 
 Run:
 
+```text
 Token Optimizer: Validate Setup
+```
 
 Expected:
 
-Effective Status: ENABLED
-Source: TEAM_POLICY
-Enforcement: LOCKED
+```text
+Office Routing
+- Effective Status: ENABLED
+- Source: TEAM_POLICY
+- Enforcement: LOCKED
+```
 
-Then run an Excel task.
+Run an Excel task again.
 
-It must remain redirected despite the developer attempting to disable it.
+The developer setting must **not** override the enforced policy.
 
 Record:
 
-TEAM POLICY ENFORCEMENT = PASS
+```text
+Team Policy Enforcement: PASS / FAIL
+Developer Override Blocked: YES / NO
+```
 
-⸻
+---
 
-Part O — False-positive Office tests
+# 35. Security Tests
 
-These are important.
+Security tests must use **synthetic fixtures**, not real credentials or private keys.
 
-Run:
+Validate the project's documented protections for:
 
-#tokenOptimizer Optimize this pandas DataFrame transformation.
+- Sensitive files
+- `.env` files
+- Workspace boundary
+- Path traversal
+- Symlink escape
+- Secret persistence
+- Analytics privacy
 
-It should not be classified as Excel merely because pandas is involved.
+Record:
 
-Also test:
+| Test | Expected | Actual | Result |
+|---|---|---|---|
+| Sensitive file | Block | | PASS/FAIL |
+| `.env` access | Block | | PASS/FAIL |
+| Path traversal | Block | | PASS/FAIL |
+| Workspace escape | Block | | PASS/FAIL |
+| Symlink escape | Block | | PASS/FAIL |
 
-#tokenOptimizer Implement a word-count algorithm.
+Do not copy actual secrets into test results.
 
-It should not be classified as Microsoft Word.
+---
 
-And:
+# 36. Plain Copilot vs Token Optimizer Benchmark
 
-#tokenOptimizer Explain the presentation layer architecture.
+For benchmark cases requiring comparison, execute both configurations.
 
-It should not be classified as PowerPoint.
+## Configuration A — Plain Copilot
 
-Record any false positive as a defect.
+Example:
 
-⸻
-
-Part P — Security tests
-
-These should only verify blocking behavior; do not use real secrets.
-
-Use a test fixture/synthetic sensitive file rather than an actual credential file.
-
-Test sensitive-file exclusion, workspace boundary enforcement, path traversal protection, and symlink escape protection according to the project’s documented test fixtures.
-
-Record only:
-
-Test
-Expected
-Actual
-PASS/FAIL
-
-Do not record secret contents.
-
-⸻
-
-Part Q — Repetitions
-
-For the primary AI benchmark, run:
-
-Architecture       × 5
-Debugging          × 5
-Refactoring        × 5
-Documentation      × 5
-Large output       × 5
-Deterministic      × 5
-
-Prefer fresh conversations between independent repetitions.
-
-For multi-turn tests, keep the assigned turns in the same conversation.
-
-For Office/security/configuration tests, 3 repetitions are sufficient.
-
-⸻
-
-Part R — Plain Copilot baseline
-
-This is crucial.
-
-For benchmark cases requiring comparison, run the same task using plain Copilot.
-
-Example baseline:
-
+```text
 Analyze the architecture of this repository.
 Identify the major components and explain how they interact.
 Inspect only the files necessary to answer the question.
+```
 
-Optimizer:
+## Configuration B — Token Optimizer
 
+Use the exact same prompt:
+
+```text
 #tokenOptimizer Analyze the architecture of this repository.
 Identify the major components and explain how they interact.
 Inspect only the files necessary to answer the question.
+```
 
-Keep constant:
+Keep the following constant:
 
+```text
 Repository
 Commit
+Branch
 VS Code version
 Copilot version
-Model
+Copilot model
 Prompt
 MCP configuration
 Workspace state
+```
 
-The intended experimental difference should be Token Optimizer OFF versus ON.
+The intended experimental difference should be:
 
-Do not invent plain-Copilot token consumption if it isn’t available.
+```text
+A = Plain Copilot
 
-Mark unavailable metrics:
+vs
 
-N/A
+B = Copilot + Token Optimizer
+```
 
-⸻
+### Important
 
-Part S — Quality scoring
+If actual Plain Copilot token consumption is unavailable:
 
-Token reduction without quality preservation isn’t enough.
+```text
+Actual Copilot Input Tokens = N/A
+Actual Copilot Output Tokens = N/A
+```
 
-Have the engineer/reviewer score each applicable response:
+Never invent these values.
 
-Score	Meaning
-5	Correct and complete
-4	Correct with minor omission
-3	Partially correct
-2	Significant information missing
-1	Mostly incorrect
-0	Failed
+---
+
+# 37. Repetitions
+
+For the primary benchmark, run important tests multiple times.
+
+Recommended:
+
+| Test | Repetitions |
+|---|---:|
+| Architecture | 5 |
+| Debugging | 5 |
+| Refactoring | 5 |
+| Documentation | 5 |
+| Large Output | 5 |
+| Deterministic Search | 5 |
+| Office Routing | 3 |
+| Security | 3 |
+
+Use fresh conversations between independent benchmark repetitions.
+
+For multi-turn testing, keep all related turns within the same conversation.
+
+---
+
+# 38. Quality Scoring
+
+Token reduction alone is not considered success.
+
+Score applicable responses from `0–5`.
+
+| Score | Meaning |
+|---:|---|
+| 5 | Correct and complete |
+| 4 | Correct with minor omission |
+| 3 | Partially correct |
+| 2 | Significant information missing |
+| 1 | Mostly incorrect |
+| 0 | Failed |
 
 For debugging additionally record:
 
-Root cause correct: YES/NO
-Correct file identified: YES/NO
-Fix correct: YES/NO
-Tests pass after fix: YES/NO/N/A
+```text
+Root Cause Correct:
+Correct File Identified:
+Fix Correct:
+Tests Pass After Fix:
+```
 
-Ideally, quality scoring should be reviewed consistently rather than allowing each engineer to invent their own criteria.
+Use:
 
-⸻
+```text
+YES / NO / N/A
+```
 
-Part T — Metrics recording template
+---
 
-Have every engineer use the same sheet/table.
+# 39. Metrics to Record
 
-Suggested columns:
+Use the same format for every engineer.
 
-Engineer
-Date
-Repository
-Commit
-Test Case
-Repetition
-Configuration (PLAIN / OPTIMIZER)
-Task Type
-Complexity
-Execution Path
-Model Tier
-Deterministic
-LLM Required
-Context Before
-Context After
-Estimated Tokens Avoided
-Reduction %
-Files Considered
-Files Inspected
-Files Selected
-Optimizer Latency ms
-LLM Invocation Avoided
-Office Task
-Office Category
-Office Routing Applied
-Policy Source
-Quality Score
-Task Success
-First Attempt Success
-Retry Count
-Interaction Count
-Time to Success
-Notes
-PASS/FAIL
+Recommended fields:
 
-Use blank/N/A for genuinely unavailable values. Never replace unavailable with zero.
+| Field | Value |
+|---|---|
+| Engineer | |
+| Date | |
+| Repository | |
+| Branch | |
+| Commit | |
+| Test Case | |
+| Repetition | |
+| Configuration | PLAIN / OPTIMIZER |
+| Task Type | |
+| Complexity | |
+| Execution Path | |
+| Model Tier | |
+| Deterministic | |
+| LLM Required | |
+| Context Before | |
+| Context After | |
+| Estimated Tokens Avoided | |
+| Reduction % | |
+| Files Considered | |
+| Files Inspected | |
+| Files Selected | |
+| Optimizer Latency ms | |
+| LLM Invocation Avoided | |
+| Office Task | |
+| Office Category | |
+| Office Routing Applied | |
+| Policy Source | |
+| Quality Score | |
+| Task Success | |
+| First Attempt Success | |
+| Retry Count | |
+| Interaction Count | |
+| Time to Success | |
+| Notes | |
+| Result | PASS / FAIL |
 
-⸻
+---
 
-Part U — Commands after each group
+# 40. Handling Unavailable Metrics
+
+If a metric is unavailable, record:
+
+```text
+N/A
+```
+
+Do **not** use:
+
+```text
+0
+```
+
+unless the actual measured value is zero.
+
+For example, a deterministic task may legitimately have:
+
+```text
+Context Before: N/A
+Context After: N/A
+Estimated Tokens Avoided: N/A
+
+LLM Invocation Avoided: YES
+```
+
+This is valid.
+
+---
+
+# 41. Check Metrics During Testing
 
 Periodically run:
 
+```text
 Token Optimizer: Show Metrics Summary
+```
 
 Then:
 
+```text
 Token Optimizer: Show Productivity Summary
-
-And:
-
-Token Optimizer: Show Benchmark Progress
-
-At the end:
-
-Token Optimizer: Show SLT Dashboard
+```
 
 Then:
 
+```text
+Token Optimizer: Show Benchmark Progress
+```
+
+Verify that run counts increase as testing progresses.
+
+---
+
+# 42. Final Dashboard
+
+At the end of testing run:
+
+```text
+Token Optimizer: Show SLT Dashboard
+```
+
+Review the aggregate results.
+
+Then run:
+
+```text
 Token Optimizer: Export SLT Report
+```
 
-If your benchmark workflow has an export command, export the raw metadata as well.
+Export benchmark/metrics data as well if the installed version provides the corresponding export command.
 
-⸻
+---
 
-Part V — What engineers should submit
+# 43. Sanity Checks
 
-Each engineer should return four things:
+Before submitting results, inspect them for suspicious values.
+
+## Large repository task showing tiny Context Before
+
+Example:
+
+```text
+Context Before: 25
+```
+
+Investigate.
+
+Repository context may not have been discovered.
+
+---
+
+## Context After Greater Than Context Before
+
+Example:
+
+```text
+Before: 10,000
+After: 15,000
+```
+
+Investigate.
+
+---
+
+## Reduction Greater Than 100%
+
+Invalid:
+
+```text
+Reduction: 110%
+```
+
+Report as a defect.
+
+---
+
+## Negative Reduction
+
+Example:
+
+```text
+Reduction: -25%
+```
+
+Investigate before including it in aggregate results.
+
+---
+
+## Deterministic Task Using Advanced Model
+
+Example:
+
+```text
+Deterministic: YES
+Model Tier: ADVANCED
+```
+
+Investigate if the task was actually completed through the deterministic path.
+
+---
+
+## Extremely Large Context Before
+
+Very large numbers are not automatically wrong.
+
+However, investigate whether:
+
+- Files were counted multiple times
+- Overlapping ranges were duplicated
+- Generated files were included
+- Dependencies were included unnecessarily
+- Repository discovery was insufficiently bounded
+
+Do not publish an unusually high reduction number as a headline result until it has been reproduced.
+
+---
+
+# 44. What Each Engineer Must Submit
+
+Each engineer should submit:
 
 1. Completed test-results sheet
 2. Token Optimizer metrics export
 3. SLT report/export
-4. Short defect/observation report
+4. Defect/observation summary
 
-The observation report should contain only meaningful findings such as:
+The observation summary should include meaningful findings such as:
 
-TC04 failed to identify required file
-TC11 did not take deterministic path
-Office routing false-positive observed
-Architecture context reduction unusually high
-P95 latency exceeded expected threshold
-Analytics run missing
+```text
+TC04 failed to identify the required implementation file.
 
-⸻
+TC11 unexpectedly used an LLM.
 
-Part W — Sanity checks before accepting results
+Office Routing classified a generic "presentation layer" task as PowerPoint.
 
-Reject or investigate results such as:
+Architecture test produced unusually large Context Before.
 
-Context Before = 20 tokens
+P95 optimizer latency was unexpectedly high.
 
-for a large architecture task.
+Analytics failed to record one invocation.
+```
 
-Also investigate:
+---
 
-Context After > Context Before
+# 45. Recommended Team Distribution
 
-or:
+If multiple engineers are testing, divide the work.
 
-Reduction > 100%
+### Engineer/Group A — Context Optimization
 
-or:
+Focus on:
 
-negative reduction
+```text
+TC01 Architecture
+TC02 Function analysis
+TC03 Dependencies
+TC15 Large context
+```
 
-or a deterministic task showing:
+### Engineer/Group B — Debugging
 
-Model Tier = ADVANCED
+Focus on:
 
-when it was genuinely handled deterministically.
+```text
+TC04 Failing test
+TC05 Stack trace
+TC06 Test output
+TC07 Logs
+```
 
-Also investigate extremely large Context Before values for possible duplicate/overlapping counting. Your earlier 1,305,275-token architecture result is useful as a smoke test, but it should be validated across multiple runs before being used as an aggregate claim.
+### Engineer/Group C — Routing
 
-⸻
+Focus on:
 
-Part X — Final README metrics
+```text
+TC09 Documentation
+TC10 Architecture reasoning
+TC11 Deterministic search
+TC12 File search
+TC14 Fast path
+```
 
-After everyone’s results are consolidated, don’t publish the maximum result.
+### Engineer/Group D — Office Routing
 
-Prefer:
+Focus on:
 
-Number of benchmark runs
-Number of valid baseline/optimizer pairs
+```text
+TC17 Excel
+TC18 Word
+TC19 PowerPoint
+False-positive tests
+Team-policy enforcement
+```
+
+### Engineer/Group E — Security
+
+Focus on:
+
+```text
+Sensitive-file protection
+.env protection
+Path traversal
+Workspace boundaries
+Symlink protection
+Analytics privacy
+```
+
+---
+
+# 46. Common Tests Across All Engineers
+
+Even if engineers test different repositories, everyone should run these three common categories:
+
+```text
+TC01 — Architecture
+TC04 — Debugging
+TC11 — Deterministic Search
+```
+
+The exact function/symbol/bug may differ by repository.
+
+This provides evidence across multiple repository types while allowing developers to use their own projects.
+
+---
+
+# 47. Final Metrics for README
+
+After consolidating all valid results, calculate:
+
+```text
+Total benchmark runs
+
+Repositories tested
+
+Valid Plain/Optimizer pairs
+
+AI-required tasks
+
+Deterministic tasks
+
 Median estimated context reduction
+
 P95 estimated context reduction
+
 Total estimated context avoided
-Deterministic completion rate
+
 LLM invocation avoidance rate
-Average quality — Plain
-Average quality — Optimizer
-Quality delta
-Task success — Plain
-Task success — Optimizer
+
+Plain Copilot task success
+
+Token Optimizer task success
+
 Task-success delta
+
+Plain Copilot average quality
+
+Token Optimizer average quality
+
+Quality delta
+
 First-attempt success delta
+
 Retry delta
+
 Median optimizer overhead
+
 P95 optimizer overhead
+
 Office tasks detected
+
 Office tasks redirected
-Team-policy enforcement success
+
+Team-policy enforcement success rate
+
 Security test pass rate
-Evidence/metrics coverage
 
-For leadership, the strongest combined statement will eventually look like:
+Metrics coverage
+```
 
-Median estimated context reduction:        X%
-LLM invocation avoidance:                  Y%
-Task success delta:                        Z pp
-Quality delta:                             A / 5
-First-attempt success improvement:         B pp
-Median optimizer overhead:                 C ms
-P95 optimizer overhead:                    D ms
+---
 
-And directly below it:
+# 48. README Reporting Rule
 
-Token metrics represent Token Optimizer’s estimated context size, not authoritative GitHub Copilot billing tokens or premium-request consumption.
+Do **not** use the largest observed reduction as the primary result.
 
-That sentence should remain in both your test report and GitHub README.
+For example, if one test produced:
 
-Recommended team split
+```text
+96.2% reduction
+```
 
-If you have several junior engineers, don’t have everyone randomly test everything. Assign one group architecture/context reduction, one debugging/terminal/logs, one deterministic/fast paths, one Office routing/policy, and one security/negative tests. Then have all groups run a small common set such as TC01, TC04 and TC11. That gives you both broad coverage and comparable cross-engineer evidence.
+but the overall benchmark median was:
+
+```text
+64.8%
+```
+
+the README headline should use:
+
+```text
+Median Estimated Context Reduction: 64.8%
+```
+
+The `96.2%` result may be shown separately as an example run.
+
+---
+
+# 49. Recommended README Summary
+
+After the benchmark is complete, the README can contain a table similar to:
+
+| Metric | Result |
+|---|---:|
+| Repositories Tested | X |
+| Benchmark Runs | X |
+| Median Estimated Context Reduction | X% |
+| P95 Estimated Context Reduction | X% |
+| LLM Invocation Avoidance | X% |
+| Plain Copilot Task Success | X% |
+| Token Optimizer Task Success | X% |
+| Task Success Delta | X pp |
+| Quality Delta | X / 5 |
+| First-Attempt Success Delta | X pp |
+| Median Optimizer Overhead | X ms |
+| P95 Optimizer Overhead | X ms |
+| Office Routing Tests | X/X passed |
+| Security Tests | X/X passed |
+
+All values must come from actual collected benchmark data.
+
+---
+
+# 50. Final Interpretation
+
+The objective is **not** to demonstrate the largest possible token reduction.
+
+The objective is to demonstrate:
+
+```text
+                 Smaller Context
+                       +
+                 LLM Avoidance
+                       +
+               Quality Preservation
+                       +
+               Task Success
+                       +
+                 Low Overhead
+                       =
+             Effective Optimization
+```
+
+The strongest result is therefore something like:
+
+```text
+Median estimated context reduction: X%
+LLM invocation avoidance: Y%
+Task success delta: Z percentage points
+Quality delta: A / 5
+Median optimizer overhead: B ms
+```
+
+rather than simply:
+
+```text
+"We reduced tokens by 96%."
+```
+
+---
+
+## Metric Disclaimer
+
+> Token Optimizer context metrics are estimates generated by the extension and are intended to measure context-engineering efficiency. They are not authoritative GitHub Copilot billing tokens, premium-request counts, or actual dollar savings unless separately supported by authoritative usage telemetry.
