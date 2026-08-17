@@ -192,7 +192,7 @@ test("productivity export remains privacy safe", async () => {
   const payload = await service.exportBenchmark({ includeRuns: true, includePairs: true });
   const raw = JSON.stringify(payload);
 
-  assert.equal(raw.includes("/Users/vinoth"), false);
+  assert.equal(raw.includes("/Users/testuser/private-project"), false);
   assert.equal(raw.includes("Desktop"), false);
 });
 

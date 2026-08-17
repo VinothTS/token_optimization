@@ -85,7 +85,7 @@ test("invalid quality dimension is rejected", async () => {
 
 test("ground truth validation rejects absolute paths", () => {
   const result = validateGroundTruth({
-    requiredFiles: ["/Users/vinoth/Desktop/token_optimization/src/analytics/index.ts"]
+    requiredFiles: ["/Users/testuser/private-project/src/analytics/index.ts"]
   });
 
   assert.equal(result.ok, false);
@@ -318,7 +318,7 @@ test("privacy safe quality export contains no prompt text or absolute paths", as
   const payload = await service.exportBenchmark({ includeRuns: true, includePairs: true });
   const raw = JSON.stringify(payload);
 
-  assert.equal(raw.includes("/Users/vinoth"), false);
+  assert.equal(raw.includes("/Users/testuser/private-project"), false);
   assert.equal(raw.includes("Find all files related to context optimization"), false);
 });
 

@@ -164,7 +164,7 @@ test("slt report and summary export stay privacy-safe and omit local paths", asy
     experimentName: "privacy",
     testCaseIds: ["TC02"],
     targetRepetitions: 1,
-    workspaceRoot: "/Users/vinoth/Desktop/token_optimization"
+    workspaceRoot: "/Users/testuser/private-project"
   });
   await seedBenchmarkPair(service, experiment, 1);
 
@@ -186,9 +186,9 @@ test("slt report and summary export stay privacy-safe and omit local paths", asy
   const html = renderSLTDashboardHtml(model);
   const summary = JSON.stringify(createSLTSummaryPayload(model));
 
-  assert.equal(markdown.includes("/Users/vinoth"), false);
-  assert.equal(html.includes("/Users/vinoth"), false);
-  assert.equal(summary.includes("/Users/vinoth"), false);
+  assert.equal(markdown.includes("/Users/testuser/private-project"), false);
+  assert.equal(html.includes("/Users/testuser/private-project"), false);
+  assert.equal(summary.includes("/Users/testuser/private-project"), false);
   assert.equal(markdown.includes("/workspace"), false);
   assert.equal(html.includes("/workspace"), false);
   assert.equal(summary.includes("/workspace"), false);

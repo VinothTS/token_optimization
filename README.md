@@ -192,7 +192,7 @@ Prerequisites:
 Clone, install, build, and test:
 
 ```bash
-git clone https://github.com/VinothTS/token_optimization.git
+git clone https://github.com/your-org/token_optimization.git
 cd token_optimization
 npm install
 npm run build

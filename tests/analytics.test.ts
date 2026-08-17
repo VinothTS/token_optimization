@@ -177,7 +177,7 @@ test("privacy-safe serialization hashes workspace identity", async () => {
   await service.record(
     event({
       runMetric: createRunMetric({
-        workspaceRoot: "/Users/vinoth/Desktop/token_optimization",
+        workspaceRoot: "/Users/testuser/private-project",
         taskType: "CODE_SEARCH",
         deterministicCandidate: true,
         llmRequired: false,
@@ -197,7 +197,7 @@ test("privacy-safe serialization hashes workspace identity", async () => {
   );
 
   const raw = await fs.readFile(storagePath, "utf8");
-  assert.equal(raw.includes("/Users/vinoth"), false);
+  assert.equal(raw.includes("/Users/testuser/private-project"), false);
 });
 
 test("storage bounded", async () => {

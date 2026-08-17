@@ -259,7 +259,7 @@ test("privacy safe serialization hashes imported workspace identity", async () =
     testCaseId: "TC01",
     configuration: "PLAIN_COPILOT",
     promptHash: BENCHMARK_TEST_CASES[0]?.promptHash,
-    workspaceRoot: "/Users/vinoth/Desktop/token_optimization",
+    workspaceRoot: "/Users/testuser/private-project",
     repetitionNumber: 1,
     metrics: {
       totalLatencyMs: 10
@@ -267,7 +267,7 @@ test("privacy safe serialization hashes imported workspace identity", async () =
   });
 
   const raw = await fs.readFile(storagePath, "utf8");
-  assert.equal(raw.includes("/Users/vinoth"), false);
+  assert.equal(raw.includes("/Users/testuser/private-project"), false);
 });
 
 test("malformed baseline input is rejected", async () => {

@@ -208,15 +208,15 @@ test("benchmark markdown and runbook are generated without local paths", async (
     experimentName: "reporting",
     testCaseIds: ["TC02"],
     targetRepetitions: 1,
-    workspaceRoot: "/Users/vinoth/Desktop/token_optimization"
+    workspaceRoot: "/Users/testuser/private-project"
   });
   await seedBenchmarkPair(service, experiment, 1);
 
   const report = await service.getBenchmarkReport({ experimentId: experiment.experimentId });
   assert.ok(report.markdownReport?.includes("# BENCHMARK"));
   assert.ok(report.runbook?.includes("Runbook"));
-  assert.equal(report.markdownReport?.includes("/Users/vinoth"), false);
-  assert.equal(report.runbook?.includes("/Users/vinoth"), false);
+  assert.equal(report.markdownReport?.includes("/Users/testuser/private-project"), false);
+  assert.equal(report.runbook?.includes("/Users/testuser/private-project"), false);
 });
 
 test("privacy-safe export includes experiment metadata and report artifacts", async () => {
