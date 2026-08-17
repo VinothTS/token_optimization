@@ -331,7 +331,7 @@ Leadership-facing commands:
 - `Token Optimizer: Show SLT Dashboard`
 - `Token Optimizer: Export SLT Report`
 
-The SLT dashboard/report summarizes context efficiency, LLM avoidance, model routing, quality preservation, productivity, optimizer overhead, scale projections, cost-scenario disclaimers, evidence coverage, variance/outliers, and confidence. Exported artifacts are `SLT-REPORT.md`, `slt-summary.json`, and `slt-dashboard.html`.
+The SLT dashboard/report summarizes context efficiency, LLM avoidance, model routing, quality preservation, productivity, optional Office Routing redirects, optimizer overhead, scale projections, cost-scenario disclaimers, evidence coverage, variance/outliers, and confidence. Exported artifacts are `SLT-REPORT.md`, `slt-summary.json`, and `slt-dashboard.html`.
 
 Missing evidence must remain `UNAVAILABLE`, `N/A`, or `INSUFFICIENT_DATA`; it should not be converted to zero.
 
@@ -354,6 +354,58 @@ The built-in optimizer is the default product path and works without external pr
 | Token Saver | Command/diff/test-output reduction adapter | `tokenOptimizer.integrations.tokenSaver` | Enable with `enabled: true`; terminal provider priority may select it. | First element of `command`, or `token-saver` on PATH. | Built-in terminal output reducer. |
 
 The current default pipeline creates these adapters, but it does not bundle verified vendor CLI contracts. Install each provider separately according to that provider's official documentation.
+
+## Optional Office Routing
+
+Office Routing is OFF by default. When enabled, Token Optimizer deterministically detects Excel, Word, and PowerPoint artifact tasks and redirects matching enabled categories away from Token Optimizer's GitHub Copilot LLM path. The result is:
+
+- Platform Recommendation: `M365_COPILOT`
+- Model Tier: `NONE`
+- LLM Required: `NO`
+- Execution Path: `OFFICE_REDIRECT`
+
+This enforcement applies only inside the Token Optimizer workflow. It does not globally disable GitHub Copilot, and it does not prevent a developer from bypassing `#tokenOptimizer` and using plain Copilot Chat directly. M365 Copilot is a platform recommendation; Token Optimizer does not automatically invoke M365.
+
+Developer settings from `package.json`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `tokenOptimizer.officeRouting.enabled` | `false` | Enables Office Routing inside Token Optimizer. |
+| `tokenOptimizer.officeRouting.excel` | `true` | Applies routing to Excel, `.xls`, `.xlsx`, `openpyxl`, `xlsxwriter`, and clear Excel export tasks. |
+| `tokenOptimizer.officeRouting.word` | `true` | Applies routing to Word, `.doc`, `.docx`, and `python-docx` tasks. |
+| `tokenOptimizer.officeRouting.powerPoint` | `true` | Applies routing to PowerPoint, `.ppt`, `.pptx`, deck, and `python-pptx` tasks. |
+
+In VS Code, open Settings and search for `Token Optimizer` or `Office Routing`.
+
+Policy example:
+
+```json
+{
+  "version": 1,
+  "config": {
+    "officeRouting": {
+      "enabled": true,
+      "enforced": true,
+      "excel": true,
+      "word": true,
+      "powerPoint": false
+    }
+  }
+}
+```
+
+Effective precedence:
+
+```text
+Enforced Team Policy
+Repository Policy
+Developer Setting
+Default
+```
+
+This repository uses the existing `.token-optimizer/policy.json` mechanism. An Office policy with `enabled: true` and `enforced: true` is treated as `TEAM_POLICY` and `LOCKED`; developer settings cannot disable it or override category values. Non-enforced policy is treated as a repository-level default according to the existing policy precedence. The current extension reads configuration during activation; reload the VS Code window if Office Routing settings or policy change during a session.
+
+Office detection is local and deterministic. It does not call an LLM, persist prompt text, inspect Office document contents solely for classification, or send data to M365 automatically. Office redirect metrics report Token Optimizer workflow redirects only; they are not Copilot billing savings.
 
 ## Security And Privacy
 
@@ -380,6 +432,7 @@ src/
   lessons/        lessons-learned recommendations
   mcp/            MCP requirement detection and selection
   models/         model-tier recommendation
+  officeRouting/  Office artifact detection and effective routing decisions
   pipeline/       end-to-end optimization orchestration
   scripts/        deterministic script registry and executor
   sessions/       task/session boundary metadata
@@ -403,3 +456,6 @@ More architecture detail is in [docs/architecture.md](docs/architecture.md). Set
 8. Repository/context quality depends on task classification and discovery quality.
 9. Deterministic execution applies only when a supported capability exists.
 10. Model tiers are recommendations; unsupported Copilot controls are reported as recommendations or diagnostics.
+11. Office Routing is off by default and applies only inside Token Optimizer.
+12. Office detection is deterministic and may need future refinement for edge cases.
+13. Office redirect metrics are not equivalent to Copilot billing savings.

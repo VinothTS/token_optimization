@@ -3,7 +3,7 @@ import * as path from "node:path";
 
 import type { DeepPartial } from "../utils";
 import type { TokenOptimizerConfig } from "./index";
-import { mergeConfig, validateConfig } from "./index";
+import { mergeConfig, normalizeOfficeRoutingSource, validateConfig } from "./index";
 
 export const REPOSITORY_POLICY_PATH = path.join(
   ".token-optimizer",
@@ -60,7 +60,16 @@ export function applyRepositoryPolicy(
     return baseConfig;
   }
 
-  const merged = mergeConfig(baseConfig, policy.config);
+  const policyOfficeRouting = policy.config.officeRouting;
+  const source = policyOfficeRouting?.enforced === true
+    ? "TEAM_POLICY"
+    : policyOfficeRouting
+      ? "REPOSITORY_POLICY"
+      : undefined;
+  const merged = normalizeOfficeRoutingSource(
+    mergeConfig(baseConfig, policy.config),
+    source
+  );
   validateConfig(merged);
   return merged;
 }

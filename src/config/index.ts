@@ -83,6 +83,23 @@ export interface M365RoutingConfig extends FeatureSection {
   readonly recommendationOnly: boolean;
 }
 
+export type OfficeRoutingSource =
+  | "TEAM_POLICY"
+  | "REPOSITORY_POLICY"
+  | "DEVELOPER_SETTING"
+  | "DEFAULT";
+
+export type OfficeRoutingEnforcement = "LOCKED" | "OPTIONAL";
+
+export interface OfficeRoutingConfig extends FeatureSection {
+  readonly enforced: boolean;
+  readonly excel: boolean;
+  readonly word: boolean;
+  readonly powerPoint: boolean;
+  readonly source: OfficeRoutingSource;
+  readonly enforcement: OfficeRoutingEnforcement;
+}
+
 export interface LessonsLearnedConfig extends FeatureSection {
   readonly maxEntries: number;
   readonly persistWorkspaceLearnings: boolean;
@@ -131,6 +148,7 @@ export interface TokenOptimizerConfig {
   readonly instructionOptimization: InstructionOptimizationConfig;
   readonly sessionManagement: SessionManagementConfig;
   readonly m365Routing: M365RoutingConfig;
+  readonly officeRouting: OfficeRoutingConfig;
   readonly lessonsLearned: LessonsLearnedConfig;
   readonly analytics: AnalyticsConfig;
   readonly dashboard: DashboardConfig;
@@ -167,6 +185,7 @@ export const CONFIGURATION_SECTIONS = [
   "instructionOptimization",
   "sessionManagement",
   "m365Routing",
+  "officeRouting",
   "lessonsLearned",
   "analytics",
   "dashboard",
@@ -259,6 +278,15 @@ const DEFAULT_CONFIG: TokenOptimizerConfig = {
     recommendForDocumentTasks: true,
     recommendationOnly: true
   },
+  officeRouting: {
+    enabled: false,
+    enforced: false,
+    excel: true,
+    word: true,
+    powerPoint: true,
+    source: "DEFAULT",
+    enforcement: "OPTIONAL"
+  },
   lessonsLearned: {
     enabled: false,
     maxEntries: 200,
@@ -310,7 +338,10 @@ export function loadConfig(
   baseConfig: TokenOptimizerConfig = createDefaultConfig()
 ): TokenOptimizerConfig {
   const overrides = readConfigurationOverrides(reader);
-  const merged = mergeConfig(baseConfig, overrides);
+  const merged = normalizeOfficeRoutingSource(
+    mergeConfig(baseConfig, overrides),
+    overrides.officeRouting ? "DEVELOPER_SETTING" : undefined
+  );
   validateConfig(merged);
   return merged;
 }
@@ -408,6 +439,24 @@ export function validateConfig(config: TokenOptimizerConfig): void {
   expectBoolean(issues, "m365Routing.recommendForDocumentTasks", config.m365Routing.recommendForDocumentTasks);
   expectBoolean(issues, "m365Routing.recommendationOnly", config.m365Routing.recommendationOnly);
 
+  expectBoolean(issues, "officeRouting.enabled", config.officeRouting.enabled);
+  expectBoolean(issues, "officeRouting.enforced", config.officeRouting.enforced);
+  expectBoolean(issues, "officeRouting.excel", config.officeRouting.excel);
+  expectBoolean(issues, "officeRouting.word", config.officeRouting.word);
+  expectBoolean(issues, "officeRouting.powerPoint", config.officeRouting.powerPoint);
+  expectOneOf(
+    issues,
+    "officeRouting.source",
+    config.officeRouting.source,
+    ["TEAM_POLICY", "REPOSITORY_POLICY", "DEVELOPER_SETTING", "DEFAULT"]
+  );
+  expectOneOf(
+    issues,
+    "officeRouting.enforcement",
+    config.officeRouting.enforcement,
+    ["LOCKED", "OPTIONAL"]
+  );
+
   expectPositiveInt(issues, "lessonsLearned.maxEntries", config.lessonsLearned.maxEntries, 0);
   expectBoolean(issues, "lessonsLearned.persistWorkspaceLearnings", config.lessonsLearned.persistWorkspaceLearnings);
   expectPositiveInt(issues, "lessonsLearned.minimumPatternFrequency", config.lessonsLearned.minimumPatternFrequency, 1);
@@ -432,6 +481,27 @@ export function validateConfig(config: TokenOptimizerConfig): void {
   if (issues.length > 0) {
     throw new ConfigurationError("Invalid token_optimizer configuration.", issues);
   }
+}
+
+export function normalizeOfficeRoutingSource(
+  config: TokenOptimizerConfig,
+  source?: OfficeRoutingSource
+): TokenOptimizerConfig {
+  const effectiveSource = source ?? config.officeRouting.source;
+  const enforcement: OfficeRoutingEnforcement =
+    config.officeRouting.enforced || config.officeRouting.enforcement === "LOCKED"
+      ? "LOCKED"
+      : "OPTIONAL";
+
+  return {
+    ...config,
+    officeRouting: {
+      ...config.officeRouting,
+      source: effectiveSource,
+      enforced: enforcement === "LOCKED",
+      enforcement
+    }
+  };
 }
 
 function validateExternalTool(

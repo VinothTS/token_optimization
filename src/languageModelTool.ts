@@ -230,6 +230,22 @@ function buildToolResponse(
     };
   }
 
+  if (result.executionPath === "OFFICE_REDIRECT" && result.officeRouting?.applied) {
+    return {
+      llmRequired: false,
+      officeRouting: {
+        taskCategory: "OFFICE_RELATED",
+        officeCategory: result.officeRouting.detection.category,
+        platformRecommendation: result.platformRecommendation.recommendedPlatform,
+        modelTier: result.modelRouting.recommendedTier,
+        source: result.officeRouting.effectiveConfig.source,
+        enforcement: result.officeRouting.effectiveConfig.enforcement,
+        reason: result.officeRouting.detection.reason
+      },
+      optimizationMetadata: baseMetadata
+    };
+  }
+
   const contextItems = (result.contextOptimization?.items ?? [])
     .slice(0, MAX_CONTEXT_ITEMS)
     .map((item) => ({

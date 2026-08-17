@@ -82,6 +82,9 @@ export interface SLTDashboardModel {
   readonly productivitySection: {
     readonly rows: readonly SLTSectionRow[];
   };
+  readonly officeRoutingSection: {
+    readonly rows: readonly SLTSectionRow[];
+  };
   readonly scaleSection: {
     readonly assumptions: readonly SLTSectionRow[];
     readonly scenarios: readonly SLTScaleScenarioView[];
@@ -133,6 +136,34 @@ export function createDashboardModel(input: {
         )
       ]
     });
+
+    if (input.result.officeRouting?.applied) {
+      sections.push({
+        title: "Office Routing",
+        metrics: [
+          metric("Task Type / Category", "OFFICE_RELATED"),
+          metric(
+            "Office Category",
+            input.result.officeRouting.detection.category ?? "N/A"
+          ),
+          metric("Execution Path", input.result.executionPath),
+          metric("LLM Required", "NO"),
+          metric("Model Tier", input.result.modelRouting.recommendedTier),
+          metric(
+            "Platform Recommendation",
+            input.result.platformRecommendation.recommendedPlatform
+          ),
+          metric(
+            "Office Routing Source",
+            input.result.officeRouting.effectiveConfig.source
+          ),
+          metric(
+            "Enforcement",
+            input.result.officeRouting.effectiveConfig.enforcement
+          )
+        ]
+      });
+    }
 
     sections.push({
       title: "Optimization",
@@ -433,6 +464,17 @@ export function createSLTDashboardModel(report: BenchmarkReport): SLTDashboardMo
         sectionValueRow("Optimizer P95 Overhead", formatNullableMilliseconds(report.summary.p95OptimizerOverheadMs), describeQualifiedMetric(report.summary.p95OptimizerOverheadMs))
       ]
     },
+    officeRoutingSection: {
+      rows: [
+        sectionValueRow("Effective Policy", "Derived from optimizer run metadata when benchmark-linked runs are available.", "AUTHORITATIVE"),
+        sectionValueRow("Detected Tasks", formatNumber(report.aggregation.officeTasksDetected), "AUTHORITATIVE"),
+        sectionValueRow("Redirected Tasks", formatNumber(report.aggregation.officeTasksRedirected), "AUTHORITATIVE"),
+        sectionValueRow("Redirect Rate", formatPercentValue(report.aggregation.officeRedirectRate), "DERIVED"),
+        sectionValueRow("Team-Enforced Redirects", formatNumber(report.aggregation.officeTeamPolicyRedirects), "AUTHORITATIVE"),
+        sectionValueRow("Developer-Enabled Redirects", formatNumber(report.aggregation.officeDeveloperSettingRedirects), "AUTHORITATIVE"),
+        sectionValueRow("Recommended Destination", "M365 Copilot", "AUTHORITATIVE")
+      ]
+    },
     scaleSection: {
       assumptions: createScaleAssumptionRows(report),
       scenarios: createScaleScenarioViews(report),
@@ -461,7 +503,10 @@ export function renderSLTDashboardText(model: SLTDashboardModel): string {
     ...model.headlineKpis.map((item) => `- ${item.label}: ${item.value} [${item.evidenceLabel}]`),
     "",
     "Executive Summary",
-    ...model.executiveSummary.map((item) => `- ${item}`)
+    ...model.executiveSummary.map((item) => `- ${item}`),
+    "",
+    "Office Routing",
+    ...model.officeRoutingSection.rows.map((row) => `- ${row.label}: ${row.value ?? "N/A"}${row.evidenceLabel ? ` [${row.evidenceLabel}]` : ""}`)
   ];
 
   return lines.join("\n");
@@ -488,6 +533,10 @@ export function renderSLTReportMarkdown(model: SLTDashboardModel): string {
     "",
     "## Developer Efficiency",
     ...model.productivitySection.rows.map((row) => `- ${row.label}: ${row.value ?? [row.plain, row.optimizer, row.delta].filter(Boolean).join(" | ")}${row.evidenceLabel ? ` (${row.evidenceLabel})` : ""}`),
+    "",
+    "## Office Routing",
+    ...model.officeRoutingSection.rows.map((row) => `- ${row.label}: ${row.value ?? "N/A"}${row.evidenceLabel ? ` (${row.evidenceLabel})` : ""}`),
+    "- Office redirect metrics are not Copilot billing savings.",
     "",
     "## Team-Scale Projection",
     ...model.scaleSection.assumptions.map((row) => `- ${row.label}: ${row.value ?? "N/A"}`),
@@ -554,6 +603,7 @@ export function renderSLTDashboardHtml(model: SLTDashboardModel): string {
     renderSectionHtml("AI and Model Efficiency", model.aiModelSection.rows, model.aiModelSection.chart),
     renderQualitySectionHtml(model),
     renderSectionHtml("Developer Efficiency", model.productivitySection.rows),
+    renderSectionHtml("Office Routing", model.officeRoutingSection.rows),
     renderScaleSectionHtml(model),
     renderSectionHtml("Benchmark Evidence", model.evidenceSection.rows),
     `<section class="section"><h2>Assumptions and Limitations</h2><div class="rows">${model.scaleSection.assumptions.map((row) => `<div class="row"><div>${escapeHtml(row.label)}</div><div>${escapeHtml(row.value ?? "N/A")}</div></div>`).join("")}</div><ul class="limits">${model.limitations.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`,
@@ -576,6 +626,7 @@ export function createSLTSummaryPayload(model: SLTDashboardModel) {
     modelRoutingSummary: model.aiModelSection.chart.bars,
     qualitySummary: model.qualitySection.rows,
     productivitySummary: model.productivitySection.rows,
+    officeRoutingSummary: model.officeRoutingSection.rows,
     scaleSummary: {
       assumptions: model.scaleSection.assumptions,
       scenarios: model.scaleSection.scenarios,

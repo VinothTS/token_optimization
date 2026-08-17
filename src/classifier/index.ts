@@ -14,6 +14,7 @@ export type TaskType =
   | "TESTING"
   | "MOBILE_DEVELOPMENT"
   | "BUSINESS_WRITING"
+  | "OFFICE_RELATED"
   | "UNKNOWN";
 
 export type TaskComplexity =

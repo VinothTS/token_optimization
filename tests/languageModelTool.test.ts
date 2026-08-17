@@ -884,7 +884,14 @@ function createAiResult(): OptimizationResult {
       classificationLatencyMs: { value: null, quality: "UNAVAILABLE", source: "test" },
       repositoryDiscoveryLatencyMs: { value: null, quality: "UNAVAILABLE", source: "test" },
       contextOptimizationLatencyMs: { value: null, quality: "UNAVAILABLE", source: "test" },
-      routingLatencyMs: { value: null, quality: "UNAVAILABLE", source: "test" }
+      routingLatencyMs: { value: null, quality: "UNAVAILABLE", source: "test" },
+      officeTaskDetected: { value: null, quality: "UNAVAILABLE", source: "test" },
+      officeCategory: { value: null, quality: "UNAVAILABLE", source: "test" },
+      officeRoutingEnabled: { value: null, quality: "UNAVAILABLE", source: "test" },
+      officeRoutingApplied: { value: null, quality: "UNAVAILABLE", source: "test" },
+      officeRoutingSource: { value: null, quality: "UNAVAILABLE", source: "test" },
+      officeRoutingEnforced: { value: null, quality: "UNAVAILABLE", source: "test" },
+      officeRedirected: { value: null, quality: "UNAVAILABLE", source: "test" }
     }
   };
 }

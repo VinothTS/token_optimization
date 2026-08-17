@@ -83,6 +83,12 @@ function renderDecisionText(result: SharedOptimizationResult): string {
     `- MCP recommendations: ${result.mcpRecommendations.length}`
   ];
 
+  if (result.officeRouting?.applied) {
+    lines.push(`- Office category: ${result.officeRouting.detection.category ?? "N/A"}`);
+    lines.push(`- Office routing source: ${result.officeRouting.effectiveConfig.source}`);
+    lines.push(`- Enforcement: ${result.officeRouting.effectiveConfig.enforcement}`);
+  }
+
   if (runMetric?.capability.value) {
     lines.push(`- Capability: ${runMetric.capability.value}`);
   }
@@ -110,6 +116,11 @@ function renderContextAnalysisText(result: SharedOptimizationResult): string {
     `- MCP recommended: ${formatQualifiedNumber(runMetric?.recommendedMcpCount)}`,
     `- Latency ms: ${formatQualifiedNumber(runMetric?.totalOptimizationLatencyMs)}`
   ];
+
+  if (result.officeRouting?.applied) {
+    lines.push("- Context generation: SKIPPED");
+    lines.push("- Office redirect: YES");
+  }
 
   if (result.contextOptimization) {
     lines.push(`- Context items selected: ${result.contextOptimization.items.length}`);

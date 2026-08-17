@@ -10,6 +10,7 @@ import {
   createAnalyticsService,
   createLeadershipSummary,
   createRunMetric,
+  renderMetricsSummary,
   type OptimizationEvent
 } from "../src/analytics";
 
@@ -345,6 +346,130 @@ test("LLM avoidance and MCP aggregation computed", () => {
   assert.equal(aggregation.averageAvailableMcpCount, 4);
   assert.equal(aggregation.averageRecommendedMcpCount, 1.5);
   assert.equal(aggregation.estimatedMcpReductionPercent, 62.5);
+});
+
+test("office routing metrics aggregate correctly", () => {
+  const aggregation = aggregateRunMetrics([
+    runMetric({
+      taskType: "OFFICE_RELATED",
+      llmRequired: false,
+      executionPath: "OFFICE_REDIRECT",
+      modelTier: "NONE",
+      platformRecommendation: "M365_COPILOT",
+      officeTaskDetected: true,
+      officeCategory: "EXCEL",
+      officeRoutingEnabled: true,
+      officeRoutingApplied: true,
+      officeRoutingSource: "TEAM_POLICY",
+      officeRoutingEnforced: true,
+      officeRedirected: true
+    }),
+    runMetric({
+      taskType: "OFFICE_RELATED",
+      llmRequired: false,
+      executionPath: "OFFICE_REDIRECT",
+      modelTier: "NONE",
+      platformRecommendation: "M365_COPILOT",
+      officeTaskDetected: true,
+      officeCategory: "WORD",
+      officeRoutingEnabled: true,
+      officeRoutingApplied: true,
+      officeRoutingSource: "DEVELOPER_SETTING",
+      officeRoutingEnforced: false,
+      officeRedirected: true
+    }),
+    runMetric({
+      officeTaskDetected: true,
+      officeCategory: "POWERPOINT",
+      officeRoutingEnabled: true,
+      officeRoutingApplied: false,
+      officeRoutingSource: "DEVELOPER_SETTING",
+      officeRoutingEnforced: false,
+      officeRedirected: false
+    })
+  ]);
+
+  assert.equal(aggregation.officeTasksDetected, 3);
+  assert.equal(aggregation.officeTasksRedirected, 2);
+  assert.equal(aggregation.officeRoutingBypassed, 1);
+  assert.equal(aggregation.officeTeamPolicyRedirects, 1);
+  assert.equal(aggregation.officeDeveloperSettingRedirects, 1);
+  assert.equal(Math.round(aggregation.officeRedirectRate ?? 0), 67);
+});
+
+test("office routing zero denominator is safe", () => {
+  const aggregation = aggregateRunMetrics([]);
+
+  assert.equal(aggregation.officeTasksDetected, 0);
+  assert.equal(aggregation.officeRedirectRate, null);
+});
+
+test("office routing metadata is privacy safe", async () => {
+  const storagePath = await tempFile("analytics.json");
+  const service = analyticsService(storagePath);
+
+  await service.record(
+    event({
+      taskType: "OFFICE_RELATED",
+      executionPath: "OFFICE_REDIRECT",
+      recommendedModelTier: "NONE",
+      runMetric: runMetric({
+        taskType: "OFFICE_RELATED",
+        llmRequired: false,
+        executionPath: "OFFICE_REDIRECT",
+        modelTier: "NONE",
+        platformRecommendation: "M365_COPILOT",
+        officeTaskDetected: true,
+        officeCategory: "EXCEL",
+        officeRoutingEnabled: true,
+        officeRoutingApplied: true,
+        officeRoutingSource: "TEAM_POLICY",
+        officeRoutingEnforced: true,
+        officeRedirected: true
+      })
+    })
+  );
+
+  const raw = await fs.readFile(storagePath, "utf8");
+  assert.equal(raw.includes("Create an Excel workbook for the budget"), false);
+  assert.equal(raw.includes("quarterly revenue document contents"), false);
+  assert.equal(raw.includes("\"officeCategory\""), true);
+});
+
+test("metrics summary includes office routing aggregate data", () => {
+  const aggregation = aggregateRunMetrics([
+    runMetric({
+      taskType: "OFFICE_RELATED",
+      llmRequired: false,
+      executionPath: "OFFICE_REDIRECT",
+      modelTier: "NONE",
+      platformRecommendation: "M365_COPILOT",
+      officeTaskDetected: true,
+      officeCategory: "EXCEL",
+      officeRoutingEnabled: true,
+      officeRoutingApplied: true,
+      officeRoutingSource: "TEAM_POLICY",
+      officeRoutingEnforced: true,
+      officeRedirected: true
+    })
+  ]);
+
+  const summary = renderMetricsSummary({
+    aggregation,
+    summary: createLeadershipSummary(aggregation),
+    analyticsStatus: {
+      enabled: true,
+      collectLocalMetrics: true,
+      localStorageEnabled: true,
+      reason: "READY"
+    },
+    storedRunCount: 1
+  });
+
+  assert.match(summary, /Office Routing/);
+  assert.match(summary, /Office-related Tasks Detected: 1/);
+  assert.match(summary, /Team-policy Enforced Redirects: 1/);
+  assert.match(summary, /M365 Copilot/);
 });
 
 test("aggregate export is metadata-only by default", async () => {

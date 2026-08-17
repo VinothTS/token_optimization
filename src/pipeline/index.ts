@@ -85,6 +85,12 @@ import {
   createDefaultModelRoutingPolicy,
   DeterministicModelRouter
 } from "../models";
+import {
+  detectOfficeTask,
+  getEffectiveOfficeRouting,
+  shouldApplyOfficeRouting,
+  type OfficeRoutingDecision
+} from "../officeRouting";
 import type {
   ScriptExecutor,
   ScriptInvocation,
@@ -201,6 +207,7 @@ export interface OptimizationResult {
   readonly mcpRecommendations: readonly string[];
   readonly modelRouting: ModelRoutingDecision;
   readonly platformRecommendation: PlatformRecommendation;
+  readonly officeRouting?: OfficeRoutingDecision;
   readonly estimatedContextBefore: MetricValue;
   readonly estimatedContextAfter: MetricValue;
   readonly estimatedTokensAvoided: MetricValue;
@@ -296,6 +303,83 @@ export class DeterministicOptimizationPipeline
     const decision = this.dependencies.decisionEngine.decide(task);
     timings.classificationLatencyMs = Date.now() - classificationStart;
     const providerStatuses: ExternalToolStatus[] = [];
+    const effectiveOfficeRouting = getEffectiveOfficeRouting(
+      this.dependencies.config.officeRouting
+    );
+    const officeRouting = {
+      detection: detectOfficeTask(request.taskText),
+      effectiveConfig: effectiveOfficeRouting,
+      applied: false
+    } as OfficeRoutingDecision;
+
+    if (
+      shouldApplyOfficeRouting(
+        officeRouting.detection,
+        effectiveOfficeRouting
+      )
+    ) {
+      const officeDecision: TaskDecision = {
+        ...decision,
+        deterministicCandidate: false,
+        requiresLLM: false,
+        recommendedModelTier: "NONE",
+        requiredContext: "NONE",
+        requiredMCPs: [],
+        optimizationActions: ["AVOID_LLM"],
+        explanation:
+          "Office Routing redirected this Office-related task to an M365 Copilot recommendation."
+      };
+      const result = await this.finalizeResult({
+        request,
+        task: {
+          ...task,
+          taskType: "OFFICE_RELATED",
+          technicalTask: false,
+          requiresRepositoryContext: false
+        },
+        taskBoundary,
+        decision: officeDecision,
+        executionPath: "OFFICE_REDIRECT",
+        providerStatuses,
+        mcpRecommendations: [],
+        modelRouting: {
+          recommendedTier: "NONE",
+          reason:
+            "Office Routing redirected this task away from Token Optimizer's GitHub Copilot LLM path.",
+          source: "task-analysis",
+          confidence: 0.98
+        },
+        platformRecommendation: {
+          recommendedPlatform: "M365_COPILOT",
+          reason:
+            "Office Routing recommends M365 Copilot for this Office artifact task.",
+          confidence: 0.98
+        },
+        officeRouting: {
+          ...officeRouting,
+          applied: true
+        },
+        contextBefore: unavailableMetric(),
+        contextAfter: unavailableMetric(),
+        tokensAvoided: unavailableMetric(),
+        contextSelectionStats: {
+          candidateFiles: 0,
+          filesInspected: 0
+        },
+        timings,
+        warnings,
+        errors,
+        ...(this.dependencies.mcpRegistry
+          ? {
+              availableMcpCount: this.dependencies.mcpRegistry
+                .list()
+                .filter((mcp) => mcp.enabled).length
+            }
+          : {})
+      }, start);
+
+      return result;
+    }
 
     const deterministicAttempt = await this.tryDeterministicExecution(
       request,
@@ -327,6 +411,7 @@ export class DeterministicOptimizationPipeline
           task,
           decision
         ),
+        officeRouting,
         contextBefore: unavailableMetric(),
         contextAfter: unavailableMetric(),
         tokensAvoided: unavailableMetric(),
@@ -458,6 +543,7 @@ export class DeterministicOptimizationPipeline
         mcpSelection?.selectedMCPs.map((mcp) => mcp.id) ?? [],
       modelRouting,
       platformRecommendation,
+      officeRouting,
       contextBefore: estimateContextBefore(
         taskInstructionTokens,
         repositoryBaselineTokens,
@@ -556,6 +642,7 @@ export class DeterministicOptimizationPipeline
 
     const providerItems = await this.collectProviderSetupItems(true);
     items.push(...providerItems);
+    items.push(createOfficeRoutingSetupItem(this.dependencies.config));
 
     try {
       const report = await this.dependencies.instructionAnalyzer.analyze(safeWorkspace);
@@ -770,6 +857,7 @@ export class DeterministicOptimizationPipeline
       };
       readonly modelRouting: ModelRoutingDecision;
       readonly platformRecommendation: PlatformRecommendation;
+      readonly officeRouting?: OfficeRoutingDecision;
       readonly contextBefore: MetricValue;
       readonly contextAfter: MetricValue;
       readonly tokensAvoided: MetricValue;
@@ -804,6 +892,7 @@ export class DeterministicOptimizationPipeline
       filesSkipped: skippedFileCount,
       optimizationApplied:
         input.executionPath === "DETERMINISTIC" ||
+        input.executionPath === "OFFICE_REDIRECT" ||
         input.contextSummary !== undefined ||
         input.terminalSummary !== undefined,
       optimizationStrategy: determineOptimizationStrategy(
@@ -850,6 +939,20 @@ export class DeterministicOptimizationPipeline
         : {}),
       ...(input.timings.routingLatencyMs !== undefined
         ? { routingLatencyMs: input.timings.routingLatencyMs }
+        : {}),
+      ...(input.officeRouting
+        ? {
+            officeTaskDetected: input.officeRouting.detection.officeTaskDetected,
+            ...(input.officeRouting.detection.category
+              ? { officeCategory: input.officeRouting.detection.category }
+              : {}),
+            officeRoutingEnabled: input.officeRouting.effectiveConfig.enabled,
+            officeRoutingApplied: input.officeRouting.applied,
+            officeRoutingSource: input.officeRouting.effectiveConfig.source,
+            officeRoutingEnforced:
+              input.officeRouting.effectiveConfig.enforcement === "LOCKED",
+            officeRedirected: input.officeRouting.applied
+          }
         : {})
     });
 
@@ -902,6 +1005,7 @@ export class DeterministicOptimizationPipeline
       mcpRecommendations: input.mcpRecommendations,
       modelRouting: input.modelRouting,
       platformRecommendation: input.platformRecommendation,
+      ...(input.officeRouting ? { officeRouting: input.officeRouting } : {}),
       estimatedContextBefore: input.contextBefore,
       estimatedContextAfter: input.contextAfter,
       estimatedTokensAvoided: input.tokensAvoided,
@@ -1133,6 +1237,9 @@ function determineOptimizationStrategy(
 ): string {
   if (executionPath === "DETERMINISTIC") {
     return "DETERMINISTIC_EXECUTION";
+  }
+  if (executionPath === "OFFICE_REDIRECT") {
+    return "OFFICE_ROUTING_REDIRECT";
   }
   if (contextSummary && terminalSummary) {
     return providerUsed
@@ -1648,6 +1755,22 @@ async function validateAnalyticsStorage(
       detail: getErrorMessage(error, "Analytics storage is not writable.")
     };
   }
+}
+
+function createOfficeRoutingSetupItem(config: TokenOptimizerConfig): SetupItem {
+  const officeRouting = getEffectiveOfficeRouting(config.officeRouting);
+  return {
+    label: "Office Routing",
+    status: officeRouting.enabled ? "READY" : "DISABLED",
+    detail: [
+      `Effective Status: ${officeRouting.enabled ? "ENABLED" : "DISABLED"}`,
+      `Source: ${officeRouting.source}`,
+      `Enforcement: ${officeRouting.enforcement}`,
+      `Excel: ${officeRouting.excelEnabled ? "ENABLED" : "DISABLED"}`,
+      `Word: ${officeRouting.wordEnabled ? "ENABLED" : "DISABLED"}`,
+      `PowerPoint: ${officeRouting.powerPointEnabled ? "ENABLED" : "DISABLED"}`
+    ].join("; ")
+  };
 }
 
 async function inspectPolicyFile(

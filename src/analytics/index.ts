@@ -76,6 +76,12 @@ export type TeamScaleScenarioId =
   | "LARGE_TEAM"
   | "ENTERPRISE"
   | "CUSTOM";
+export type OfficeCategory = "EXCEL" | "WORD" | "POWERPOINT";
+export type OfficeRoutingSource =
+  | "TEAM_POLICY"
+  | "REPOSITORY_POLICY"
+  | "DEVELOPER_SETTING"
+  | "DEFAULT";
 
 export interface QualityDimensionMetric {
   readonly name: QualityDimensionName;
@@ -86,6 +92,7 @@ export interface QualityDimensionMetric {
 
 export type ExecutionPath =
   | "DETERMINISTIC"
+  | "OFFICE_REDIRECT"
   | "LIGHTWEIGHT_MODEL"
   | "AUTO_MODEL"
   | "STANDARD_MODEL"
@@ -139,6 +146,13 @@ export interface RunMetric {
   readonly repositoryDiscoveryLatencyMs: QualifiedMetric<number>;
   readonly contextOptimizationLatencyMs: QualifiedMetric<number>;
   readonly routingLatencyMs: QualifiedMetric<number>;
+  readonly officeTaskDetected: QualifiedMetric<boolean>;
+  readonly officeCategory: QualifiedMetric<OfficeCategory>;
+  readonly officeRoutingEnabled: QualifiedMetric<boolean>;
+  readonly officeRoutingApplied: QualifiedMetric<boolean>;
+  readonly officeRoutingSource: QualifiedMetric<OfficeRoutingSource>;
+  readonly officeRoutingEnforced: QualifiedMetric<boolean>;
+  readonly officeRedirected: QualifiedMetric<boolean>;
 }
 
 export interface BenchmarkRun {
@@ -206,6 +220,13 @@ export interface BenchmarkRun {
     readonly filesConsidered: QualifiedMetric<number>;
     readonly filesInspected: QualifiedMetric<number>;
     readonly filesSelected: QualifiedMetric<number>;
+    readonly officeTaskDetected?: QualifiedMetric<boolean>;
+    readonly officeCategory?: QualifiedMetric<OfficeCategory>;
+    readonly officeRoutingEnabled?: QualifiedMetric<boolean>;
+    readonly officeRoutingApplied?: QualifiedMetric<boolean>;
+    readonly officeRoutingSource?: QualifiedMetric<OfficeRoutingSource>;
+    readonly officeRoutingEnforced?: QualifiedMetric<boolean>;
+    readonly officeRedirected?: QualifiedMetric<boolean>;
   };
 }
 
@@ -340,6 +361,11 @@ export interface BenchmarkAggregation {
   readonly actualCopilotTokenCoveragePercent: number | null;
   readonly qualityPreservationStatus: QualityPreservationStatus;
   readonly guardrails: BenchmarkQualityGuardrails;
+  readonly officeTasksDetected: number;
+  readonly officeTasksRedirected: number;
+  readonly officeRedirectRate: number | null;
+  readonly officeTeamPolicyRedirects: number;
+  readonly officeDeveloperSettingRedirects: number;
 }
 
 export interface BenchmarkSummary {
@@ -733,6 +759,12 @@ export interface RunMetricsAggregation {
   readonly medianOptimizerLatencyMs: number | null;
   readonly p95OptimizerLatencyMs: number | null;
   readonly metricsCoveragePercent: number | null;
+  readonly officeTasksDetected: number;
+  readonly officeTasksRedirected: number;
+  readonly officeRoutingBypassed: number;
+  readonly officeTeamPolicyRedirects: number;
+  readonly officeDeveloperSettingRedirects: number;
+  readonly officeRedirectRate: number | null;
 }
 
 export interface LeadershipMetricsSummary {
@@ -746,6 +778,11 @@ export interface LeadershipMetricsSummary {
   readonly averageOptimizerLatencyMs: QualifiedMetric<number>;
   readonly p95OptimizerLatencyMs: QualifiedMetric<number>;
   readonly metricsCoveragePercent: QualifiedMetric<number>;
+  readonly officeTasksDetected: QualifiedMetric<number>;
+  readonly officeTasksRedirected: QualifiedMetric<number>;
+  readonly officeRedirectRate: QualifiedMetric<number>;
+  readonly officeTeamPolicyRedirects: QualifiedMetric<number>;
+  readonly officeDeveloperSettingRedirects: QualifiedMetric<number>;
 }
 
 export interface MetricsReport {
@@ -1428,6 +1465,13 @@ export function createRunMetric(input: {
   readonly repositoryDiscoveryLatencyMs?: number;
   readonly contextOptimizationLatencyMs?: number;
   readonly routingLatencyMs?: number;
+  readonly officeTaskDetected?: boolean;
+  readonly officeCategory?: OfficeCategory;
+  readonly officeRoutingEnabled?: boolean;
+  readonly officeRoutingApplied?: boolean;
+  readonly officeRoutingSource?: OfficeRoutingSource;
+  readonly officeRoutingEnforced?: boolean;
+  readonly officeRedirected?: boolean;
 }): RunMetric {
   const before = definedNumberMetric(
     input.contextBeforeEstimatedTokens,
@@ -1483,7 +1527,9 @@ export function createRunMetric(input: {
       "pipeline-execution-path"
     ),
     avoidedLlmInvocation: authoritativeMetric(
-      !input.llmRequired && input.executionPath === "DETERMINISTIC",
+      !input.llmRequired &&
+        (input.executionPath === "DETERMINISTIC" ||
+          input.executionPath === "OFFICE_REDIRECT"),
       "optimizer-decision"
     ),
     contextBeforeEstimatedTokens: before,
@@ -1573,7 +1619,33 @@ export function createRunMetric(input: {
       input.routingLatencyMs,
       "AUTHORITATIVE",
       "pipeline-timing"
-    )
+    ),
+    officeTaskDetected:
+      input.officeTaskDetected === undefined
+        ? unavailableMetric("No Office task detection metric was recorded.")
+        : authoritativeMetric(input.officeTaskDetected, "office-routing-detector"),
+    officeCategory: input.officeCategory
+      ? authoritativeMetric(input.officeCategory, "office-routing-detector")
+      : unavailableMetric("No Office artifact category was detected."),
+    officeRoutingEnabled:
+      input.officeRoutingEnabled === undefined
+        ? unavailableMetric("No Office Routing effective status was recorded.")
+        : authoritativeMetric(input.officeRoutingEnabled, "office-routing-config"),
+    officeRoutingApplied:
+      input.officeRoutingApplied === undefined
+        ? unavailableMetric("No Office Routing application metric was recorded.")
+        : authoritativeMetric(input.officeRoutingApplied, "office-routing-decision"),
+    officeRoutingSource: input.officeRoutingSource
+      ? authoritativeMetric(input.officeRoutingSource, "office-routing-config")
+      : unavailableMetric("No Office Routing source was recorded."),
+    officeRoutingEnforced:
+      input.officeRoutingEnforced === undefined
+        ? unavailableMetric("No Office Routing enforcement metric was recorded.")
+        : authoritativeMetric(input.officeRoutingEnforced, "office-routing-config"),
+    officeRedirected:
+      input.officeRedirected === undefined
+        ? unavailableMetric("No Office redirect metric was recorded.")
+        : authoritativeMetric(input.officeRedirected, "office-routing-decision")
   };
 }
 
@@ -1618,6 +1690,7 @@ export function aggregateRunMetrics(
 
   const executionPathCounts: Record<ExecutionPath, number> = {
     DETERMINISTIC: 0,
+    OFFICE_REDIRECT: 0,
     LIGHTWEIGHT_MODEL: 0,
     AUTO_MODEL: 0,
     STANDARD_MODEL: 0,
@@ -1645,6 +1718,27 @@ export function aggregateRunMetrics(
   const avoidedLlmInvocationCount = runs.filter(
     (run) => run.avoidedLlmInvocation.value === true
   ).length;
+  const officeTasksDetected = runs.filter(
+    (run) => run.officeTaskDetected.value === true
+  ).length;
+  const officeTasksRedirected = runs.filter(
+    (run) => run.officeRedirected.value === true
+  ).length;
+  const officeRoutingBypassed = runs.filter(
+    (run) =>
+      run.officeTaskDetected.value === true &&
+      run.officeRedirected.value !== true
+  ).length;
+  const officeTeamPolicyRedirects = runs.filter(
+    (run) =>
+      run.officeRedirected.value === true &&
+      run.officeRoutingSource.value === "TEAM_POLICY"
+  ).length;
+  const officeDeveloperSettingRedirects = runs.filter(
+    (run) =>
+      run.officeRedirected.value === true &&
+      run.officeRoutingSource.value === "DEVELOPER_SETTING"
+  ).length;
 
   return {
     totalRuns,
@@ -1669,6 +1763,7 @@ export function aggregateRunMetrics(
     executionPathCounts,
     executionPathPercents: {
       DETERMINISTIC: percentage(executionPathCounts.DETERMINISTIC, totalRuns),
+      OFFICE_REDIRECT: percentage(executionPathCounts.OFFICE_REDIRECT, totalRuns),
       LIGHTWEIGHT_MODEL: percentage(executionPathCounts.LIGHTWEIGHT_MODEL, totalRuns),
       AUTO_MODEL: percentage(executionPathCounts.AUTO_MODEL, totalRuns),
       STANDARD_MODEL: percentage(executionPathCounts.STANDARD_MODEL, totalRuns),
@@ -1681,7 +1776,13 @@ export function aggregateRunMetrics(
     averageOptimizerLatencyMs: average(latencies),
     medianOptimizerLatencyMs: median(latencies),
     p95OptimizerLatencyMs: p95(latencies),
-    metricsCoveragePercent: percentage(contextRuns.length, totalRuns)
+    metricsCoveragePercent: percentage(contextRuns.length, totalRuns),
+    officeTasksDetected,
+    officeTasksRedirected,
+    officeRoutingBypassed,
+    officeTeamPolicyRedirects,
+    officeDeveloperSettingRedirects,
+    officeRedirectRate: percentage(officeTasksRedirected, officeTasksDetected)
   };
 }
 
@@ -1746,7 +1847,30 @@ export function createLeadershipSummary(
         : derivedMetric(
             aggregation.metricsCoveragePercent,
             "aggregate-coverage"
-          )
+          ),
+    officeTasksDetected: authoritativeMetric(
+      aggregation.officeTasksDetected,
+      "office-routing-aggregate"
+    ),
+    officeTasksRedirected: authoritativeMetric(
+      aggregation.officeTasksRedirected,
+      "office-routing-aggregate"
+    ),
+    officeRedirectRate:
+      aggregation.officeRedirectRate === null
+        ? unavailableMetric("No Office-related tasks were available for redirect-rate calculation.")
+        : derivedMetric(
+            aggregation.officeRedirectRate,
+            "office-routing-aggregate"
+          ),
+    officeTeamPolicyRedirects: authoritativeMetric(
+      aggregation.officeTeamPolicyRedirects,
+      "office-routing-aggregate"
+    ),
+    officeDeveloperSettingRedirects: authoritativeMetric(
+      aggregation.officeDeveloperSettingRedirects,
+      "office-routing-aggregate"
+    )
   };
 }
 
@@ -1771,6 +1895,15 @@ export function renderMetricsSummary(report: MetricsReport): string {
     "AI Avoidance",
     `- LLM Invocations Avoided: ${aggregation.avoidedLlmInvocationCount}`,
     `- Avoidance Rate: ${formatPercentValue(aggregation.avoidedLlmInvocationPercent)}`,
+    "",
+    "Office Routing",
+    `- Office-related Tasks Detected: ${aggregation.officeTasksDetected}`,
+    `- Office Tasks Redirected: ${aggregation.officeTasksRedirected}`,
+    `- Office Routing Bypassed: ${aggregation.officeRoutingBypassed}`,
+    `- Team-policy Enforced Redirects: ${aggregation.officeTeamPolicyRedirects}`,
+    `- Developer-enabled Redirects: ${aggregation.officeDeveloperSettingRedirects}`,
+    `- Redirect Rate: ${formatPercentValue(aggregation.officeRedirectRate)}`,
+    "- Recommended Destination: M365 Copilot",
     "",
     "Model Routing",
     `- None: ${formatPercentValue(aggregation.modelRoutingPercents.NONE)}`,
@@ -2039,6 +2172,22 @@ export function aggregateBenchmarkRuns(
   const productivityComparablePairs = pairs.filter(
     (pair) => pair.metrics.productivityComparisonStatus.value !== "INSUFFICIENT_DATA"
   ).length;
+  const officeTasksDetected = optimizerRuns.filter(
+    (run) => run.metrics.officeTaskDetected?.value === true
+  ).length;
+  const officeTasksRedirected = optimizerRuns.filter(
+    (run) => run.metrics.officeRedirected?.value === true
+  ).length;
+  const officeTeamPolicyRedirects = optimizerRuns.filter(
+    (run) =>
+      run.metrics.officeRedirected?.value === true &&
+      run.metrics.officeRoutingSource?.value === "TEAM_POLICY"
+  ).length;
+  const officeDeveloperSettingRedirects = optimizerRuns.filter(
+    (run) =>
+      run.metrics.officeRedirected?.value === true &&
+      run.metrics.officeRoutingSource?.value === "DEVELOPER_SETTING"
+  ).length;
 
   const modelCounts: Record<ModelTier, number> = {
     NONE: 0,
@@ -2171,7 +2320,12 @@ export function aggregateBenchmarkRuns(
       plainRuns.length
     ),
     qualityPreservationStatus,
-    guardrails: resolvedGuardrails
+    guardrails: resolvedGuardrails,
+    officeTasksDetected,
+    officeTasksRedirected,
+    officeRedirectRate: percentage(officeTasksRedirected, officeTasksDetected),
+    officeTeamPolicyRedirects,
+    officeDeveloperSettingRedirects
   };
 }
 
@@ -4298,6 +4452,34 @@ function sanitizeBenchmarkRun(run: BenchmarkRun): BenchmarkRun {
       filesSelected: sanitizeUnknownQualifiedMetric(
         runtimeMetrics.filesSelected,
         unavailableMetric("Files-selected evidence was unavailable.")
+      ),
+      officeTaskDetected: sanitizeUnknownQualifiedMetric(
+        runtimeMetrics.officeTaskDetected,
+        unavailableMetric("Office task detection evidence was unavailable.")
+      ),
+      officeCategory: sanitizeUnknownQualifiedMetric(
+        runtimeMetrics.officeCategory,
+        unavailableMetric("Office category evidence was unavailable.")
+      ),
+      officeRoutingEnabled: sanitizeUnknownQualifiedMetric(
+        runtimeMetrics.officeRoutingEnabled,
+        unavailableMetric("Office Routing enabled evidence was unavailable.")
+      ),
+      officeRoutingApplied: sanitizeUnknownQualifiedMetric(
+        runtimeMetrics.officeRoutingApplied,
+        unavailableMetric("Office Routing applied evidence was unavailable.")
+      ),
+      officeRoutingSource: sanitizeUnknownQualifiedMetric(
+        runtimeMetrics.officeRoutingSource,
+        unavailableMetric("Office Routing source evidence was unavailable.")
+      ),
+      officeRoutingEnforced: sanitizeUnknownQualifiedMetric(
+        runtimeMetrics.officeRoutingEnforced,
+        unavailableMetric("Office Routing enforcement evidence was unavailable.")
+      ),
+      officeRedirected: sanitizeUnknownQualifiedMetric(
+        runtimeMetrics.officeRedirected,
+        unavailableMetric("Office redirect evidence was unavailable.")
       )
     }
   };
@@ -4505,6 +4687,34 @@ function sanitizePersistedRunMetric(value: unknown): RunMetric {
     routingLatencyMs: sanitizeUnknownQualifiedMetric(
       value.routingLatencyMs,
       unavailableMetric("Routing latency was unavailable.")
+    ),
+    officeTaskDetected: sanitizeUnknownQualifiedMetric(
+      value.officeTaskDetected,
+      unavailableMetric("Office task detection evidence was unavailable.")
+    ),
+    officeCategory: sanitizeUnknownQualifiedMetric(
+      value.officeCategory,
+      unavailableMetric("Office category evidence was unavailable.")
+    ),
+    officeRoutingEnabled: sanitizeUnknownQualifiedMetric(
+      value.officeRoutingEnabled,
+      unavailableMetric("Office Routing enabled evidence was unavailable.")
+    ),
+    officeRoutingApplied: sanitizeUnknownQualifiedMetric(
+      value.officeRoutingApplied,
+      unavailableMetric("Office Routing applied evidence was unavailable.")
+    ),
+    officeRoutingSource: sanitizeUnknownQualifiedMetric(
+      value.officeRoutingSource,
+      unavailableMetric("Office Routing source evidence was unavailable.")
+    ),
+    officeRoutingEnforced: sanitizeUnknownQualifiedMetric(
+      value.officeRoutingEnforced,
+      unavailableMetric("Office Routing enforcement evidence was unavailable.")
+    ),
+    officeRedirected: sanitizeUnknownQualifiedMetric(
+      value.officeRedirected,
+      unavailableMetric("Office redirect evidence was unavailable.")
     )
   };
 }
@@ -4744,7 +4954,14 @@ function createPlainBenchmarkRun(input: {
       ),
       filesConsidered: unavailableMetric("Plain Copilot file-selection counts are unavailable."),
       filesInspected: unavailableMetric("Plain Copilot file-inspection counts are unavailable."),
-      filesSelected: unavailableMetric("Plain Copilot file-selection counts are unavailable.")
+      filesSelected: unavailableMetric("Plain Copilot file-selection counts are unavailable."),
+      officeTaskDetected: unavailableMetric("Office Routing is only recorded for optimizer runs."),
+      officeCategory: unavailableMetric("Office category is only recorded for optimizer runs."),
+      officeRoutingEnabled: unavailableMetric("Office Routing status is only recorded for optimizer runs."),
+      officeRoutingApplied: unavailableMetric("Office Routing application is only recorded for optimizer runs."),
+      officeRoutingSource: unavailableMetric("Office Routing source is only recorded for optimizer runs."),
+      officeRoutingEnforced: unavailableMetric("Office Routing enforcement is only recorded for optimizer runs."),
+      officeRedirected: unavailableMetric("Office redirect status is only recorded for optimizer runs.")
     }
   };
 }
@@ -4850,7 +5067,14 @@ function createOptimizerBenchmarkRun(input: {
       executionPath: input.sourceRun.executionPath,
       filesConsidered: input.sourceRun.candidateFiles,
       filesInspected: input.sourceRun.filesInspected,
-      filesSelected: input.sourceRun.filesSelected
+      filesSelected: input.sourceRun.filesSelected,
+      officeTaskDetected: input.sourceRun.officeTaskDetected,
+      officeCategory: input.sourceRun.officeCategory,
+      officeRoutingEnabled: input.sourceRun.officeRoutingEnabled,
+      officeRoutingApplied: input.sourceRun.officeRoutingApplied,
+      officeRoutingSource: input.sourceRun.officeRoutingSource,
+      officeRoutingEnforced: input.sourceRun.officeRoutingEnforced,
+      officeRedirected: input.sourceRun.officeRedirected
     }
   };
 }

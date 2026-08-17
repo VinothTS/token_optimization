@@ -16,6 +16,7 @@ import {
   createSLTDashboardModel,
   createSLTSummaryPayload,
   renderSLTDashboardHtml,
+  renderSLTDashboardText,
   renderSLTReportMarkdown
 } from "../src/dashboard";
 
@@ -212,6 +213,41 @@ test("slt dashboard html escapes untrusted experiment names", async () => {
   assert.equal(html.includes("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"), true);
 });
 
+test("slt dashboard includes office routing section from optimizer evidence", async () => {
+  const service = analyticsService(await tempFile("analytics.json"));
+  const experiment = await service.createBenchmarkExperiment({
+    experimentName: "office-routing",
+    testCaseIds: ["TC02"],
+    targetRepetitions: 1
+  });
+
+  await seedBenchmarkPair(service, experiment, 1, {
+    officeRouting: true
+  });
+
+  const model = createSLTDashboardModel(
+    await service.getBenchmarkReport({ experimentId: experiment.experimentId })
+  );
+  const text = renderSLTDashboardText(model);
+  const markdown = renderSLTReportMarkdown(model);
+  const summary = createSLTSummaryPayload(model);
+
+  assert.equal(
+    model.officeRoutingSection.rows.find((row) => row.label === "Detected Tasks")?.value,
+    "1"
+  );
+  assert.equal(
+    model.officeRoutingSection.rows.find((row) => row.label === "Redirected Tasks")?.value,
+    "1"
+  );
+  assert.match(text, /Office Routing/);
+  assert.match(markdown, /Recommended Destination: M365 Copilot/);
+  assert.equal(
+    summary.officeRoutingSummary.some((row) => row.label === "Team-Enforced Redirects"),
+    true
+  );
+});
+
 function analyticsService(storagePath: string) {
   const config = {
     ...baseConfig,
@@ -230,6 +266,7 @@ async function seedBenchmarkPair(
     readonly optimizerTaskSuccess?: "SUCCESS" | "PARTIAL" | "FAILURE";
     readonly optimizerQualityScore?: number;
     readonly plainQualityScore?: number;
+    readonly officeRouting?: boolean;
   } = {}
 ) {
   const testCaseId = overrides.testCaseId ?? "TC02";
@@ -245,12 +282,12 @@ async function seedBenchmarkPair(
       taskType: testCase.expectedTaskType,
       runMetric: createRunMetric({
         workspaceRoot: "/workspace",
-        taskType: testCase.expectedTaskType,
+        taskType: overrides.officeRouting ? "OFFICE_RELATED" : testCase.expectedTaskType,
         deterministicCandidate: false,
-        llmRequired: true,
-        executionPath: "STANDARD_MODEL",
-        modelTier: "STANDARD",
-        platformRecommendation: "GITHUB_COPILOT",
+        llmRequired: overrides.officeRouting ? false : true,
+        executionPath: overrides.officeRouting ? "OFFICE_REDIRECT" : "STANDARD_MODEL",
+        modelTier: overrides.officeRouting ? "NONE" : "STANDARD",
+        platformRecommendation: overrides.officeRouting ? "M365_COPILOT" : "GITHUB_COPILOT",
         contextBeforeEstimatedTokens: 120,
         contextAfterEstimatedTokens: 120 - (120 * reductionPercent) / 100,
         estimatedTokensAvoided: (120 * reductionPercent) / 100,
@@ -264,7 +301,18 @@ async function seedBenchmarkPair(
         contextItemsAfter: 2,
         recommendedMcpCount: 1,
         selectedMcpCount: 1,
-        totalOptimizationLatencyMs: 25
+        totalOptimizationLatencyMs: 25,
+        ...(overrides.officeRouting
+          ? {
+              officeTaskDetected: true,
+              officeCategory: "EXCEL" as const,
+              officeRoutingEnabled: true,
+              officeRoutingApplied: true,
+              officeRoutingSource: "TEAM_POLICY" as const,
+              officeRoutingEnforced: true,
+              officeRedirected: true
+            }
+          : {})
       })
     })
   );

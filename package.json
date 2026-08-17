@@ -145,7 +145,32 @@
         "command": "tokenOptimizer.validateSetup",
         "title": "Token Optimizer: Validate Setup"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Token Optimizer",
+      "properties": {
+        "tokenOptimizer.officeRouting.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable Office Routing inside Token Optimizer. When enabled, detected Excel, Word, and PowerPoint work is redirected away from Token Optimizer's GitHub Copilot LLM path and M365 Copilot is recommended. This does not disable Copilot globally."
+        },
+        "tokenOptimizer.officeRouting.excel": {
+          "type": "boolean",
+          "default": true,
+          "description": "Apply Office Routing to detected Excel workbook, spreadsheet, .xls, .xlsx, openpyxl, and xlsxwriter tasks when Office Routing is enabled."
+        },
+        "tokenOptimizer.officeRouting.word": {
+          "type": "boolean",
+          "default": true,
+          "description": "Apply Office Routing to detected Word document, .doc, .docx, and python-docx tasks when Office Routing is enabled."
+        },
+        "tokenOptimizer.officeRouting.powerPoint": {
+          "type": "boolean",
+          "default": true,
+          "description": "Apply Office Routing to detected PowerPoint, presentation deck, .ppt, .pptx, and python-pptx tasks when Office Routing is enabled."
+        }
+      }
+    }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

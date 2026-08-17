@@ -8,6 +8,7 @@ import { createAnalyticsService } from "../src/analytics";
 import { DeterministicTaskClassifier } from "../src/classifier";
 import { createDefaultConfig } from "../src/config";
 import { createDeterministicContextOptimizer } from "../src/context";
+import { createDashboardModel } from "../src/dashboard";
 import { DeterministicFirstDecisionEngine } from "../src/decision";
 import {
   HeadroomAdapter,
@@ -230,6 +231,150 @@ test("business-writing task recommends m365", async () => {
   });
 
   assert.equal(result.platformRecommendation.recommendedPlatform, "M365_COPILOT");
+});
+
+test("office routing enabled redirects Excel task away from LLM path", async () => {
+  const workspace = await createWorkspace();
+  const pipeline = createPipeline(workspace, {
+    config: {
+      ...baseConfig,
+      officeRouting: {
+        ...baseConfig.officeRouting,
+        enabled: true,
+        source: "DEVELOPER_SETTING"
+      },
+      analytics: { ...baseConfig.analytics, enabled: true }
+    }
+  });
+
+  const result = await pipeline.analyze({
+    taskText: "Write Python code to parse an Excel file",
+    workspaceRoot: workspace
+  });
+
+  assert.equal(result.classification.taskType, "OFFICE_RELATED");
+  assert.equal(result.officeRouting?.detection.category, "EXCEL");
+  assert.equal(result.executionPath, "OFFICE_REDIRECT");
+  assert.equal(result.decision.requiresLLM, false);
+  assert.equal(result.modelRouting.recommendedTier, "NONE");
+  assert.equal(result.platformRecommendation.recommendedPlatform, "M365_COPILOT");
+  assert.equal(result.mcpRecommendations.length, 0);
+  assert.equal(result.estimatedContextBefore.quality, "UNAVAILABLE");
+
+  const dashboard = createDashboardModel({ result });
+  const officeSection = dashboard.sections.find((section) => section.title === "Office Routing");
+  assert.equal(
+    officeSection?.metrics.some((metric) =>
+      metric.label === "Execution Path" && metric.value === "OFFICE_REDIRECT"
+    ),
+    true
+  );
+  assert.equal(
+    officeSection?.metrics.some((metric) =>
+      metric.label === "Platform Recommendation" && metric.value === "M365_COPILOT"
+    ),
+    true
+  );
+});
+
+test("office routing disabled preserves normal technical routing", async () => {
+  const workspace = await createWorkspace();
+  const pipeline = createPipeline(workspace);
+
+  const result = await pipeline.analyze({
+    taskText: "Write Python code to parse an Excel file",
+    workspaceRoot: workspace
+  });
+
+  assert.notEqual(result.executionPath, "OFFICE_REDIRECT");
+  assert.equal(result.officeRouting?.detection.category, "EXCEL");
+  assert.equal(result.officeRouting?.applied, false);
+});
+
+test("disabled PowerPoint category preserves normal routing", async () => {
+  const workspace = await createWorkspace();
+  const pipeline = createPipeline(workspace, {
+    config: {
+      ...baseConfig,
+      officeRouting: {
+        ...baseConfig.officeRouting,
+        enabled: true,
+        powerPoint: false,
+        source: "DEVELOPER_SETTING"
+      }
+    }
+  });
+
+  const result = await pipeline.analyze({
+    taskText: "Create a PowerPoint deck",
+    workspaceRoot: workspace
+  });
+
+  assert.notEqual(result.executionPath, "OFFICE_REDIRECT");
+  assert.equal(result.officeRouting?.detection.category, "POWERPOINT");
+  assert.equal(result.officeRouting?.applied, false);
+});
+
+test("team policy enforced office routing blocks developer override", async () => {
+  const workspace = await createWorkspace();
+  const pipeline = createPipeline(workspace, {
+    config: {
+      ...baseConfig,
+      officeRouting: {
+        ...baseConfig.officeRouting,
+        enabled: true,
+        enforced: true,
+        excel: true,
+        word: true,
+        powerPoint: false,
+        source: "TEAM_POLICY",
+        enforcement: "LOCKED"
+      }
+    }
+  });
+
+  const excel = await pipeline.analyze({
+    taskText: "Generate an .xlsx report",
+    workspaceRoot: workspace
+  });
+  const powerPoint = await pipeline.analyze({
+    taskText: "Generate a pptx deck",
+    workspaceRoot: workspace
+  });
+
+  assert.equal(excel.executionPath, "OFFICE_REDIRECT");
+  assert.equal(excel.officeRouting?.effectiveConfig.source, "TEAM_POLICY");
+  assert.equal(excel.officeRouting?.effectiveConfig.enforcement, "LOCKED");
+  assert.notEqual(powerPoint.executionPath, "OFFICE_REDIRECT");
+});
+
+test("validate setup reports effective office routing policy", async () => {
+  const workspace = await createWorkspace();
+  const pipeline = createPipeline(workspace, {
+    config: {
+      ...baseConfig,
+      officeRouting: {
+        ...baseConfig.officeRouting,
+        enabled: true,
+        enforced: true,
+        powerPoint: false,
+        source: "TEAM_POLICY",
+        enforcement: "LOCKED"
+      }
+    }
+  });
+
+  const report = await pipeline.validateSetup(
+    workspace,
+    path.join(workspace, ".analytics.json")
+  );
+  const item = report.items.find((candidate) => candidate.label === "Office Routing");
+
+  assert.equal(item?.status, "READY");
+  assert.match(item?.detail ?? "", /Effective Status: ENABLED/);
+  assert.match(item?.detail ?? "", /Source: TEAM_POLICY/);
+  assert.match(item?.detail ?? "", /Enforcement: LOCKED/);
+  assert.match(item?.detail ?? "", /PowerPoint: DISABLED/);
 });
 
 test("prompt-only technical task does not add repository context", async () => {
